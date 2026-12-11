@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serbee-v13';
+const CACHE_NAME = 'serbee-v17';
 const ASSETS = [
   './',
   './index.html',
@@ -22,9 +22,23 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
-  if (e.request.url.includes('api.open-meteo.com') || e.request.url.includes('geocoding-api')) {
+  const url = e.request.url;
+  // Wetter- und Ortsdaten: immer frisch, offline aus dem Cache
+  if (url.includes('api.open-meteo.com') || url.includes('geocoding-api')) {
     e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
     return;
   }
+  // App-Seiten (index.html, game.html): zuerst Netz, damit Updates sofort ankommen; offline aus dem Cache
+  const isPage = e.request.mode === 'navigate' || /\/(index|game)\.html(\?|$)/.test(url) || url.endsWith('/');
+  if (isPage && e.request.method === 'GET') {
+    e.respondWith(
+      fetch(e.request).then(res => {
+        if (res && res.ok) { const copy = res.clone(); caches.open(CACHE_NAME).then(c => c.put(e.request, copy)); }
+        return res;
+      }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
+    );
+    return;
+  }
+  // Bibliotheken, Icons: Cache zuerst
   e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
 });

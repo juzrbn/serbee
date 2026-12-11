@@ -38,7 +38,7 @@
   }
 </script>
 <script type="text/babel" data-presets="react">
-const { useState, useEffect, useCallback } = React;
+const { useState, useEffect, useCallback, useMemo } = React;
 
 
 
@@ -48,54 +48,638 @@ const WEEKDAYS = ["Mo","Di","Mi","Do","Fr","Sa","So"];
 const WEEKDAYS_FULL = ["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"];
 const TODAY = new Date();
 
-// Regionale Trachten — dynamisch nach Breitengrad
-// Basis: 48°N (Oberbayern). Pro Grad südlicher: ~3 Tage früher. Pro Grad nördlicher: ~3 Tage später.
-function getTrachtenForLat(lat) {
-  var shift = Math.round((lat - 48) * 3);
-  function s(m, d) { var nd = d + shift, nm = m; while (nd > 28) { nd -= 30; nm++; } while (nd < 1) { nd += 30; nm--; } return [Math.max(0, Math.min(11, nm)), Math.max(1, Math.min(28, nd))]; }
-  var t = [];
-  t.push({ name: "Löwenzahn", emoji: "🌼", start: s(3,5), end: s(4,20), color: "#fde047" });
-  t.push({ name: "Obstblüte", emoji: "🌸", start: s(3,15), end: s(4,15), color: "#f472b6" });
-  if (lat < 55) t.push({ name: "Raps", emoji: "💛", start: s(3,25), end: s(5,5), color: "#facc15" });
-  if (lat < 52) {
-    t.push({ name: "Robinie", emoji: "🌿", start: s(5,1), end: s(5,20), color: "#4ade80" });
-  } else {
-    t.push({ name: "Robinie", emoji: "🌿", start: s(5,10), end: s(5,28), color: "#4ade80" });
-  }
-  t.push({ name: "Linde", emoji: "🌳", start: s(5,15), end: s(6,25), color: "#34d399" });
-  t.push({ name: "Wald/Honigtau", emoji: "🌲", start: s(5,1), end: s(7,31), color: "#2dd4bf" });
-  if (lat < 46) {
-    t.push({ name: "Sonnenblume", emoji: "🌻", start: s(5,15), end: s(7,15), color: "#fbbf24" });
-    t.push({ name: "Akazie", emoji: "🌾", start: s(4,15), end: s(5,10), color: "#86efac" });
-  } else if (lat > 53) {
-    t.push({ name: "Heide", emoji: "💜", start: s(7,1), end: s(8,15), color: "#a78bfa" });
-    t.push({ name: "Wiesenblumen", emoji: "🌺", start: s(4,15), end: s(7,31), color: "#c084fc" });
-  } else {
-    t.push({ name: "Wiesenblumen", emoji: "🌺", start: s(4,15), end: s(7,31), color: "#c084fc" });
-    t.push({ name: "Phacelia", emoji: "💜", start: s(5,15), end: s(8,15), color: "#a78bfa" });
-  }
-  return t;
-}
-var TRACHTEN = getTrachtenForLat(48.14);
-const SCHWARMZEIT = { start: [3, 15], end: [5, 30] };
+// ═══════════ TRACHT-DATENBANK (v5) ═══════════
+// Regionale Haupttrachten Europas. Termine = langjährige Mittelwerte am Referenzpunkt der Region.
+// Verschiebung je Standort nach Hopkins' bioklimatischer Regel: ~4 Tage je Breitengrad nach Norden,
+// ~3 Tage je 100 m Höhe. Frühjahrsblüher verschieben sich voll, Sommerblüher etwa halb, Herbstblüher kaum.
+// Datenlage je Land: "gut" | "mittel" | "naeherung" | "keine"
 
-const STANDORTE = [
-  { name: "München", lat: 48.14, lon: 11.58 },
-  { name: "Berlin", lat: 52.52, lon: 13.41 },
-  { name: "Hamburg", lat: 53.55, lon: 9.99 },
-  { name: "Köln", lat: 50.94, lon: 6.96 },
-  { name: "Frankfurt", lat: 50.11, lon: 8.68 },
-  { name: "Stuttgart", lat: 48.78, lon: 9.18 },
-  { name: "Nürnberg", lat: 49.45, lon: 11.08 },
-  { name: "Dresden", lat: 51.05, lon: 13.74 },
-  { name: "Freiburg", lat: 47.99, lon: 7.85 },
-  { name: "Wien", lat: 48.21, lon: 16.37 },
-  { name: "Zürich", lat: 47.38, lon: 8.54 },
-  { name: "Salzburg", lat: 47.80, lon: 13.04 },
+var PFLANZEN = {
+  weide:        { name: "Weide", emoji: "🌱", color: "#bef264", hint: "Wichtige Entwicklungstracht (Pollen + Nektar), selten Honigernte" },
+  mandel:       { name: "Mandelblüte", emoji: "🤍", color: "#fbcfe8", hint: "Frühe Entwicklungstracht, startet die Brut im Mittelmeerraum" },
+  loewenzahn:   { name: "Löwenzahn", emoji: "🌼", color: "#fde047", hint: "Witterungsabhängig, nur bei starken Wiesen-Beständen ergiebig" },
+  obst:         { name: "Obstblüte", emoji: "🌸", color: "#f472b6", hint: "Massentracht in Obstbaugebieten und Siedlungen, Spätfrost-Risiko" },
+  raps:         { name: "Raps", emoji: "💛", color: "#facc15", hint: "Ergiebig wenn Felder in Flugweite. Kristallisiert schnell — rechtzeitig schleudern!" },
+  ruebsen:      { name: "Sommerraps/Rübsen", emoji: "💛", color: "#eab308", hint: "Im Norden oft als Sommerung angebaut, blüht erst im Hochsommer" },
+  robinie:      { name: "Robinie", emoji: "🌿", color: "#4ade80", hint: "Im Handel „Akazienhonig“. Kurze, intensive Blüte; Nektar erst ab ca. 20 °C" },
+  weissdorn:    { name: "Weißdorn", emoji: "🌳", color: "#e5e7eb", hint: "Hecken und Feldränder, in manchen Jahren gute Nektartracht" },
+  linde:        { name: "Linde", emoji: "🌳", color: "#34d399", hint: "Sommerlinde zuerst, Winter- und Silberlinde später. Parks, Alleen, Wälder" },
+  honigtau:     { name: "Wald/Honigtau", emoji: "🌲", color: "#2dd4bf", hint: "Sehr variabel, hängt von Läusen ab. In guten Jahren Spitzenerträge" },
+  wiese:        { name: "Wiesenblumen", emoji: "🌺", color: "#c084fc", hint: "Klee, Kräuter und Wildblumen — Sommertracht in Grünlandgebieten" },
+  klee:         { name: "Klee", emoji: "☘️", color: "#86efac", hint: "Weiß- und Rotklee auf Wiesen, Weiden und Feldfutter" },
+  phacelia:     { name: "Phacelia", emoji: "💜", color: "#a78bfa", hint: "Zwischenfrucht, Blüte ca. 6–8 Wochen nach Aussaat — Zeitpunkt schwankt stark" },
+  heide:        { name: "Besenheide", emoji: "💜", color: "#d946ef", hint: "Spättracht (Calluna). Honig geleeartig, muss gepresst oder gestippt werden" },
+  sonnenblume:  { name: "Sonnenblume", emoji: "🌻", color: "#fbbf24", hint: "Nur bei Anbau in Flugweite. Nektar stark von Sorte und Bodenfeuchte abhängig" },
+  buchweizen:   { name: "Buchweizen", emoji: "🌾", color: "#a3a3a3", hint: "Dunkler, kräftiger Honig. Blüte zieht sich bis in den Spätsommer" },
+  himbeere:     { name: "Himbeere", emoji: "🍓", color: "#fb7185", hint: "In Waldlichtungen und Kahlschlägen oft erste Haupttracht im Norden" },
+  brombeere:    { name: "Brombeere", emoji: "🫐", color: "#8b5cf6", hint: "Lange, zuverlässige Sommertracht an Hecken und Brachen" },
+  springkraut:  { name: "Drüsiges Springkraut", emoji: "🌸", color: "#ec4899", hint: "Invasive Art an Bachufern, aber starke Spättracht" },
+  weidenroeschen:{ name: "Weidenröschen", emoji: "🌷", color: "#f0abfc", hint: "Schmalblättriges Weidenröschen auf Kahlschlägen, wichtige Nordtracht" },
+  preiselbeere: { name: "Preiselbeere", emoji: "🔴", color: "#ef4444", hint: "Waldtracht im Norden, in guten Jahren Sortenhonig" },
+  goldrute:     { name: "Goldrute", emoji: "🌾", color: "#ca8a04", hint: "Späte Tracht (invasiv), hilft beim Einfüttern" },
+  seidenpflanze:{ name: "Seidenpflanze", emoji: "🌸", color: "#f9a8d4", hint: "Asclepias, in Ungarn eigene Sortenhonig-Tracht (invasive Art)" },
+  luzerne:      { name: "Luzerne", emoji: "🟣", color: "#7c3aed", hint: "Feldfutter, Nektar nur bei Wärme; Mahdzeitpunkt entscheidet" },
+  lavendel:     { name: "Lavendel", emoji: "💜", color: "#818cf8", hint: "Lavendel und Lavandin auf Feldern und in der Garrigue" },
+  schopflavendel:{ name: "Schopflavendel", emoji: "🪻", color: "#6366f1", hint: "„Cantueso“ — sehr gute Frühjahrstracht auf sauren Böden" },
+  rosmarin:     { name: "Rosmarin", emoji: "🌿", color: "#60a5fa", hint: "Blüht schubweise ab Spätwinter, Hauptertrag im Frühjahr" },
+  orange:       { name: "Zitrus/Orange", emoji: "🍊", color: "#fb923c", hint: "Orangenblütenhonig („Azahar“), nur in Anbaugebieten" },
+  thymian:      { name: "Thymian", emoji: "🌱", color: "#a3e635", hint: "Trockene Hänge, stark von Frühjahrsregen abhängig" },
+  baumheide:    { name: "Baumheide", emoji: "🌲", color: "#9333ea", hint: "Erica arborea u. a. — Frühjahrstracht in Bergland und Macchie" },
+  herbstheide:  { name: "Herbstheide", emoji: "💜", color: "#c026d3", hint: "Erica manipuliflora — blüht nach den ersten Herbstregen" },
+  kastanie:     { name: "Edelkastanie", emoji: "🌰", color: "#b45309", hint: "Kräftiger, bitterer Honig. Nur wo Kastanienwälder in Flugweite sind" },
+  eukalyptus:   { name: "Eukalyptus", emoji: "🍃", color: "#14b8a6", hint: "Blütezeit je nach Art sehr verschieden" },
+  steineiche:   { name: "Eichen-Honigtau", emoji: "🌳", color: "#78716c", hint: "Steineiche/Eiche. Gute Ernten nur alle 3–4 Jahre" },
+  erdbeerbaum:  { name: "Erdbeerbaum", emoji: "🍒", color: "#dc2626", hint: "Bitterer Herbst-/Winterhonig, oft schwer zu ernten" },
+  kiefer:       { name: "Kiefern-Honigtau", emoji: "🌲", color: "#0d9488", hint: "Honigtau der Schildlaus Marchalina — Hauptsorte in Griechenland" },
+  tanne:        { name: "Tannen-Honigtau", emoji: "🌲", color: "#047857", hint: "Nur in Tannenwäldern der Bergregionen, stark jahresabhängig" },
+  baumwolle:    { name: "Baumwolle", emoji: "☁️", color: "#f5f5f4", hint: "Nur in Anbaugebieten (v. a. Thessalien, Makedonien)" },
+  christusdorn: { name: "Christusdorn", emoji: "🌵", color: "#84cc16", hint: "Paliurus — Strauch an trockenen, kalkigen Hängen" },
+  salbei:       { name: "Salbei", emoji: "🌿", color: "#94a3b8", hint: "Dalmatinischer Salbei auf Karst und Inseln — eigener Sortenhonig" },
+  bohnenkraut:  { name: "Bohnenkraut", emoji: "🌱", color: "#bbf7d0", hint: "Spättracht der Adria-Küste" },
+  johannisbrot: { name: "Johannisbrot", emoji: "🟤", color: "#92400e", hint: "Herbsttracht im Küstenbereich" },
+  sulla:        { name: "Sulla", emoji: "🌺", color: "#e11d48", hint: "Hedysarum, Futterpflanze — eigener Sortenhonig in Süditalien" },
+  amorpha:      { name: "Bastardindigo", emoji: "🟪", color: "#7e22ce", hint: "Amorpha an Flussufern, nach der Robinie" },
+  alpenrose:    { name: "Alpenrose", emoji: "🌹", color: "#f43f5e", hint: "Nur oberhalb ca. 1.300 m, kurze Blüte" },
+  efeu:         { name: "Efeu", emoji: "🍃", color: "#65a30d", hint: "Wichtigste Herbsttracht — dient vor allem der Wintervorbereitung, selten Honigernte" },
+  metcalfa:     { name: "Metcalfa-Honigtau", emoji: "🪲", color: "#57534e", hint: "Honigtau der Zikade Metcalfa pruinosa, Spätsommer" },
+};
+
+// Regionen: ref = Referenzpunkt (Breitengrad, Höhe in m), sw = Schwarmzeit, t = Trachten
+// Bedingungen je Tracht: minLat/maxLat, minLon/maxLon, minElev/maxElev, only/not (Ländercodes)
+var TRACHT_REGIONEN = {
+  mitteleuropa: {
+    name: "Mitteleuropa", ref: [48.0, 500], sw: ["04-15", "06-30"],
+    t: [
+      { p: "loewenzahn", s: "04-10", e: "05-20" },
+      { p: "obst", s: "04-15", e: "05-15", maxElev: 1100 },
+      { p: "raps", s: "04-25", e: "05-25", maxElev: 800 },
+      { p: "robinie", s: "05-20", e: "06-08", maxElev: 700 },
+      { p: "honigtau", s: "05-15", e: "08-15" },
+      { p: "wiese", s: "05-15", e: "08-15" },
+      { p: "linde", s: "06-16", e: "07-12", maxElev: 1000, hint: "Sommerlinde zuerst (DWD-Mittel 1991–2020: 18. Juni), Winterlinde etwa drei Wochen später" },
+      { p: "kastanie", s: "06-15", e: "07-10", maxLon: 9.0, maxLat: 50.5, maxElev: 700, only: ["DE", "CH", "AT", "SI"], hint: "Pfalz, Oberrhein, Südbaden und Südalpen — dort teils Kastanienwälder" },
+      { p: "phacelia", s: "06-01", e: "09-10", maxElev: 900 },
+      { p: "alpenrose", s: "06-15", e: "07-20", minElev: 1300, fix: true },
+      { p: "heide", s: "08-01", e: "09-15", minLat: 52.3, hint: "Wichtige Spättracht in Norddeutschland (Lüneburger Heide). Muss gepresst werden" },
+    ],
+  },
+  nordwest: {
+    name: "Nordwesteuropa (atlantisch)", ref: [52.5, 50], sw: ["04-25", "07-10"],
+    t: [
+      { p: "loewenzahn", s: "04-05", e: "05-15" },
+      { p: "obst", s: "04-10", e: "05-10" },
+      { p: "raps", s: "04-15", e: "05-20" },
+      { p: "weissdorn", s: "05-05", e: "06-01" },
+      { p: "klee", s: "06-01", e: "08-31" },
+      { p: "brombeere", s: "06-10", e: "08-15", hint: "In Großbritannien die häufigste Honigpflanze überhaupt" },
+      { p: "linde", s: "06-25", e: "07-25" },
+      { p: "springkraut", s: "07-15", e: "09-30" },
+      { p: "heide", s: "08-01", e: "09-15" },
+      { p: "efeu", s: "09-05", e: "11-25", maxLat: 56.0 },
+    ],
+  },
+  nordisch: {
+    name: "Skandinavien & Finnland", ref: [60.0, 50], sw: ["06-01", "07-20"],
+    t: [
+      { p: "weide", s: "05-01", e: "05-25" },
+      { p: "loewenzahn", s: "05-15", e: "06-10" },
+      { p: "raps", s: "05-15", e: "06-10", maxLat: 58.5, hint: "Winterraps im Süden (Schonen, Dänemark-nahe Lagen)" },
+      { p: "preiselbeere", s: "06-01", e: "06-25" },
+      { p: "himbeere", s: "06-15", e: "07-15", hint: "Oft die erste Haupttracht; bei guter Tracht Ernte kurz nach Mittsommer" },
+      { p: "klee", s: "06-25", e: "08-15" },
+      { p: "linde", s: "07-01", e: "07-25", maxLat: 61.0, only: ["SE", "NO", "FI"], hint: "Vor allem in Städten und Parks im Süden — Helsinkier Stadthonig schmeckt oft nach Linde" },
+      { p: "ruebsen", s: "07-01", e: "07-31", maxLat: 65.0 },
+      { p: "weidenroeschen", s: "07-05", e: "08-20" },
+      { p: "heide", s: "08-01", e: "09-05", hint: "Wird meist getrennt nach der Sommertracht geerntet" },
+    ],
+  },
+  baltikum: {
+    name: "Baltikum", ref: [55.0, 80], sw: ["05-15", "07-10"],
+    t: [
+      { p: "weide", s: "04-15", e: "05-10" },
+      { p: "loewenzahn", s: "05-01", e: "05-31" },
+      { p: "obst", s: "05-05", e: "05-31" },
+      { p: "raps", s: "05-15", e: "06-10", hint: "Winterraps — prägt inzwischen den Frühjahrshonig. Danach oft ~10 Tage Trachtlücke" },
+      { p: "himbeere", s: "06-05", e: "07-05" },
+      { p: "klee", s: "06-10", e: "08-15" },
+      { p: "ruebsen", s: "06-25", e: "07-25" },
+      { p: "linde", s: "07-01", e: "07-25", hint: "Der Monat Juli heißt auf Litauisch „liepa“ (Linde). Regen verkürzt die Tracht oft auf wenige Tage" },
+      { p: "buchweizen", s: "07-10", e: "08-31", hint: "Vor allem im Südosten (Dzūkija), Blüte teils bis Mitte September" },
+      { p: "heide", s: "08-05", e: "09-10" },
+      { p: "goldrute", s: "08-10", e: "09-15", hint: "Invasive Goldrute — laut lettischen Imkern inzwischen eine sehr gute Spättracht" },
+    ],
+  },
+  osteuropa: {
+    name: "Östliches Mitteleuropa", ref: [52.0, 150], sw: ["05-01", "06-30"],
+    t: [
+      { p: "weide", s: "03-25", e: "04-25" },
+      { p: "obst", s: "04-20", e: "05-15" },
+      { p: "loewenzahn", s: "04-20", e: "05-20" },
+      { p: "raps", s: "04-25", e: "05-25" },
+      { p: "honigtau", s: "05-15", e: "08-15", hint: "Spadź — sehr unregelmäßig, Ursache der Schwankungen ist unklar" },
+      { p: "robinie", s: "05-25", e: "06-10", maxLat: 52.5 },
+      { p: "phacelia", s: "06-01", e: "08-31" },
+      { p: "linde", s: "06-20", e: "07-20" },
+      { p: "buchweizen", s: "07-01", e: "08-15" },
+      { p: "heide", s: "08-01", e: "09-10" },
+      { p: "goldrute", s: "08-10", e: "09-20" },
+    ],
+  },
+  pannon: {
+    name: "Pannonisches Becken", ref: [47.0, 120], sw: ["04-10", "06-10"],
+    t: [
+      { p: "obst", s: "04-01", e: "04-30" },
+      { p: "raps", s: "04-12", e: "05-07", hint: "Meist Mitte April bis erste Maiwoche, danach folgt die Robinie" },
+      { p: "robinie", s: "05-03", e: "05-22", hint: "HAUPTTRACHT („Akazienhonig“). Nektar erst bei ca. 20–22 °C — kalter Mai = Totalausfall möglich" },
+      { p: "phacelia", s: "05-15", e: "07-15" },
+      { p: "linde", s: "06-01", e: "06-30" },
+      { p: "seidenpflanze", s: "06-10", e: "07-10" },
+      { p: "sonnenblume", s: "06-25", e: "08-05", hint: "Große Anbauflächen. Braucht Wärme und Bodenfeuchte" },
+      { p: "goldrute", s: "08-10", e: "09-20" },
+    ],
+  },
+  suedost: {
+    name: "Südosteuropa (Balkan, Karpaten)", ref: [45.0, 200], sw: ["04-10", "06-10"],
+    t: [
+      { p: "obst", s: "04-04", e: "04-25" },
+      { p: "raps", s: "04-08", e: "05-05" },
+      { p: "robinie", s: "05-07", e: "05-25", hint: "HAUPTTRACHT („Akazienhonig“), ca. 10–15 Tage. Braucht warme Nächte und keinen Regen; in Berglagen später" },
+      { p: "honigtau", s: "05-20", e: "08-15", minElev: 300, not: ["MD"], hint: "„Miere de mană“ von Tanne, Fichte, Buche und Eiche — gute Ernten nur alle paar Jahre" },
+      { p: "honigtau", s: "05-20", e: "08-15", only: ["MD"], hint: "„Miere de mană“ aus den Codrii-Wäldern — Teil des Herkunftsschutzes „Miere din Codrii Moldovei“" },
+      { p: "himbeere", s: "05-30", e: "06-18", minElev: 300, only: ["RO"], hint: "Waldhimbeere in den Karpaten, in Rumänien eigener Sortenhonig („zmeur“)" },
+      { p: "linde", s: "05-27", e: "06-24", hint: "Winterlinde zuerst, Silberlinde etwa drei Wochen später (Messreihen Sebeș und Chișinău)" },
+      { p: "christusdorn", s: "06-01", e: "06-20", only: ["BG", "MK", "RS", "XK", "AL", "ME", "BA"] },
+      { p: "lavendel", s: "06-10", e: "07-05", only: ["BG"], hint: "Lavendelfelder in Bulgarien, blüht gleichzeitig mit der Linde" },
+      { p: "sonnenblume", s: "06-21", e: "07-28", hint: "Letzte große sichere Tracht des Jahres" },
+    ],
+  },
+  medwest: {
+    name: "Westlicher Mittelmeerraum", ref: [39.5, 100], sw: ["03-01", "05-15"],
+    t: [
+      { p: "mandel", s: "01-25", e: "03-10", maxElev: 900, not: ["FR", "MC"] },
+      { p: "rosmarin", s: "02-01", e: "04-30" },
+      { p: "baumheide", s: "03-01", e: "05-31", minElev: 200, hint: "Erica-Arten in Bergland und Macchie („bruyère blanche“)" },
+      { p: "baumheide", s: "03-01", e: "05-31", maxElev: 199, only: ["FR"], box: [41.3, 43.1, 8.5, 9.6], hint: "Korsika: „Maquis de printemps“ aus Baumheide, von der Küste bis ins Gebirge (AOP Miel de Corse)" },
+      { p: "orange", s: "03-15", e: "04-30", maxElev: 500, not: ["FR", "MC", "AD"] },
+      { p: "orange", s: "03-15", e: "04-30", maxElev: 300, only: ["FR"], box: [41.3, 43.1, 8.5, 9.6], hint: "Korsika: Clementinen der Ostküste, Teil der AOP-Sorte „Printemps“" },
+      { p: "schopflavendel", s: "03-15", e: "05-31", not: ["FR", "MC"] },
+      { p: "thymian", s: "04-15", e: "06-15" },
+      { p: "eukalyptus", s: "05-15", e: "07-31", maxElev: 600, not: ["FR", "MC", "AD"], hint: "Südliche Arten (z. B. E. camaldulensis) — Sommerblüte" },
+      { p: "kastanie", s: "06-15", e: "07-15", minElev: 500 },
+      { p: "lavendel", s: "06-10", e: "08-31", minElev: 500, hint: "Berglagen ab ca. 500 m: Lavendel/Lavandin ab Ende Juni, Speik-Lavendel („espliego“) ab Mitte/Ende Juli" },
+      { p: "sonnenblume", s: "06-15", e: "07-31", maxElev: 900, notBox: [41.3, 43.1, 8.5, 9.6] },
+      { p: "steineiche", s: "08-01", e: "09-30", only: ["ES", "PT"] },
+      { p: "steineiche", s: "05-15", e: "09-15", only: ["FR"], box: [41.3, 43.1, 8.5, 9.6], hint: "Korsika: „Miellats du maquis“ von Zistrosen, Eichen und Mastix, Mai bis September (AOP)" },
+      { p: "erdbeerbaum", s: "10-15", e: "01-15" },
+    ],
+  },
+  atliber: {
+    name: "Atlantisches Iberien", ref: [42.8, 300], sw: ["04-01", "06-15"],
+    t: [
+      { p: "eukalyptus", s: "11-15", e: "04-15", maxElev: 500, hint: "E. globulus blüht im Winter (Nov. bis Frühjahr). Geerntet wird oft erst im Sommer" },
+      { p: "baumheide", s: "04-01", e: "06-10", hint: "Erica-Arten — im Mai oft dominierender Pollen" },
+      { p: "klee", s: "05-01", e: "07-31" },
+      { p: "brombeere", s: "06-01", e: "08-15" },
+      { p: "kastanie", s: "06-15", e: "07-15", hint: "Mitte Juni bis Mitte Juli, je nach Lage 2–3 Wochen Unterschied" },
+      { p: "heide", s: "08-01", e: "09-30" },
+    ],
+  },
+  medost: {
+    name: "Östlicher Mittelmeerraum", ref: [38.5, 200], sw: ["03-15", "05-31"],
+    t: [
+      { p: "baumheide", s: "03-01", e: "04-30" },
+      { p: "orange", s: "03-15", e: "04-30", maxElev: 400, maxLat: 40.0 },
+      { p: "christusdorn", s: "05-01", e: "06-30" },
+      { p: "tanne", s: "05-01", e: "07-31", minElev: 700, only: ["GR"], hint: "Griechische Tanne (Abies cephalonica), z. B. Peloponnes" },
+      { p: "kastanie", s: "06-01", e: "06-30", minElev: 400 },
+      { p: "robinie", s: "05-01", e: "05-20", minLat: 39.5, maxElev: 1000, only: ["GR"], hint: "Akazienhonig im Norden Griechenlands (Makedonien, Thrakien)" },
+      { p: "thymian", s: "06-01", e: "07-31", maxLat: 39.0, hint: "Thymbra capitata — Thymianhonig vor allem von Kreta, Kythira und den Kykladen" },
+      { p: "sonnenblume", s: "06-01", e: "08-15", maxElev: 500, not: ["MT", "CY"] },
+      { p: "kiefer", s: "06-15", e: "10-31", maxElev: 1000, only: ["GR", "TR", "CY", "AL"], hint: "Rund 60 % der griechischen Honigernte — v. a. Küstenkiefernwälder: Chalkidiki, Nord-Euböa, Thasos, Muğla" },
+      { p: "baumwolle", s: "07-01", e: "09-30", maxElev: 400, only: ["GR"] },
+      { p: "johannisbrot", s: "09-15", e: "10-31", maxElev: 400, maxLat: 38.6 },
+      { p: "herbstheide", s: "09-15", e: "11-15", maxElev: 800, hint: "Erica manipuliflora — v. a. Chalkidiki, Euböa, Westgriechenland" },
+      { p: "erdbeerbaum", s: "11-01", e: "12-31", maxElev: 800 },
+    ],
+  },
+  marmara: {
+    name: "Marmara & Thrakien", ref: [41.0, 50], sw: ["04-01", "06-10"],
+    t: [
+      { p: "obst", s: "03-20", e: "04-25" },
+      { p: "schopflavendel", s: "03-25", e: "05-31", maxElev: 500, hint: "Lavandula stoechas (karabaş otu) in Macchie und lichten Wäldern" },
+      { p: "raps", s: "04-01", e: "05-05", hint: "Raps/Kanola vor allem in Thrakien" },
+      { p: "robinie", s: "05-01", e: "05-25" },
+      { p: "klee", s: "05-01", e: "06-30" },
+      { p: "christusdorn", s: "06-01", e: "06-20", hint: "„Karaçalı“ — nur ca. 2 Wochen im Juni, v. a. Edirne, Kırklareli, Tekirdağ" },
+      { p: "linde", s: "06-01", e: "06-30", hint: "Silberlinde in den Wäldern Thrakiens und in Istanbul" },
+      { p: "kastanie", s: "06-10", e: "07-10", hint: "Wälder im Norden Istanbuls, Tekirdağ, Kırklareli" },
+      { p: "steineiche", s: "06-15", e: "08-31", hint: "Eichen-Honigtau („meşe balı“) aus den Eichenwäldern Thrakiens — stark jahresabhängig" },
+      { p: "sonnenblume", s: "07-01", e: "08-10", hint: "Haupttracht Thrakiens — Ernte rund um Istanbul ab Mitte August" },
+    ],
+  },
+  adria: {
+    name: "Östliche Adriaküste", ref: [44.0, 100], sw: ["03-25", "06-05"],
+    t: [
+      { p: "baumheide", s: "03-10", e: "04-30" },
+      { p: "orange", s: "04-10", e: "05-05", maxLat: 43.3, maxElev: 200, hint: "Mandarinen im Neretva-Tal (Teil des Herkunftsschutzes „Dalmatinski med“)" },
+      { p: "robinie", s: "04-25", e: "05-15", minLat: 44.5, maxElev: 600, hint: "Istrien und Kvarner — Teil des Herkunftsschutzes „Istarski med“" },
+      { p: "salbei", s: "05-01", e: "06-10", hint: "Dalmatinischer Salbei, Blüte ab Anfang Mai — in dieser Fläche nur an der Adria" },
+      { p: "christusdorn", s: "05-10", e: "06-20" },
+      { p: "honigtau", s: "05-15", e: "07-31", hint: "Laubbaum-Honigtau, u. a. Französischer Ahorn" },
+      { p: "linde", s: "06-01", e: "06-30", minLat: 44.8 },
+      { p: "kastanie", s: "06-05", e: "07-05", minLat: 44.8 },
+      { p: "bohnenkraut", s: "08-01", e: "10-15" },
+      { p: "herbstheide", s: "09-15", e: "11-15" },
+    ],
+  },
+  itnord: {
+    name: "Norditalien & Südalpen", ref: [45.3, 150], sw: ["04-01", "06-15"],
+    t: [
+      { p: "obst", s: "03-25", e: "04-25", maxElev: 900 },
+      { p: "loewenzahn", s: "03-25", e: "05-05" },
+      { p: "robinie", s: "04-28", e: "05-20", maxElev: 1000, hint: "Wichtigster Sortenhonig Norditaliens — sehr wetteranfällig" },
+      { p: "amorpha", s: "05-20", e: "06-15", maxElev: 400 },
+      { p: "linde", s: "06-01", e: "06-30" },
+      { p: "honigtau", s: "06-01", e: "08-15", minElev: 600, hint: "Tanne/Fichte in den Alpen" },
+      { p: "kastanie", s: "06-10", e: "07-10", minElev: 200, maxElev: 1000 },
+      { p: "alpenrose", s: "06-20", e: "07-20", minElev: 1300 },
+      { p: "sonnenblume", s: "06-25", e: "07-31", maxElev: 300, maxLat: 46.0 },
+      { p: "metcalfa", s: "07-15", e: "09-15", maxElev: 600 },
+    ],
+  },
+  itsued: {
+    name: "Mittel- & Süditalien", ref: [40.5, 150], sw: ["03-15", "05-31"],
+    t: [
+      { p: "orange", s: "04-05", e: "05-15", maxElev: 400, hint: "Sizilien, Kalabrien, Sardinien — „Zagara“" },
+      { p: "sulla", s: "04-10", e: "05-31", maxElev: 800 },
+      { p: "robinie", s: "04-20", e: "05-15", minElev: 200 },
+      { p: "thymian", s: "06-01", e: "07-15", maxLat: 38.5, hint: "Thymus capitatus — Sortenhonig im Sommer, v. a. Monti Iblei (Sizilien, Slow-Food-Presidio)" },
+      { p: "eukalyptus", s: "06-01", e: "07-31", maxElev: 500 },
+      { p: "kastanie", s: "06-10", e: "07-10", minElev: 400 },
+      { p: "erdbeerbaum", s: "10-15", e: "12-15" },
+    ],
+  },
+  frankreich: {
+    name: "Frankreich (atlantisch-kontinental)", ref: [46.5, 200], sw: ["04-01", "06-15"],
+    t: [
+      { p: "obst", s: "03-25", e: "04-30" },
+      { p: "loewenzahn", s: "04-01", e: "05-10" },
+      { p: "raps", s: "04-05", e: "05-10" },
+      { p: "robinie", s: "05-01", e: "05-25" },
+      { p: "linde", s: "06-10", e: "07-10" },
+      { p: "kastanie", s: "06-15", e: "07-15" },
+      { p: "honigtau", s: "06-15", e: "08-15", minElev: 400, hint: "Tannenhonig in Vogesen und Jura" },
+      { p: "luzerne", s: "06-15", e: "08-15", minLon: 2.0, hint: "Vor allem in der Champagne und im Osten Frankreichs" },
+      { p: "buchweizen", s: "07-10", e: "08-25", maxLon: -0.5, minLat: 46.8, hint: "„Sarrasin“ — traditionell in der Bretagne und im Pays de la Loire" },
+      { p: "sonnenblume", s: "07-01", e: "08-15", maxLat: 48.5, notBox: [47.3, 49.0, -5.2, -2.0], hint: "Vom Südwesten bis in die Region Centre — Anfang Juli bis August" },
+      { p: "heide", s: "08-01", e: "09-30" },
+    ],
+  },
+};
+
+// Datenlage-Texte
+var DATENLAGE = {
+  gut:       { label: "Gute Datenlage", color: "#4ade80", icon: "✅", text: "Pflanzen und Blühzeiten stammen aus Quellen für diese Region (Fachstellen, Studien, Herkunftsschutz)." },
+  mittel:    { label: "Eingeschränkte Datenlage", color: "#fbbf24", icon: "⚠️", text: "Die Trachtpflanzen sind für das Land belegt, die Blühzeiten aber teils aus Nachbarregionen übertragen. Abweichungen von 2–3 Wochen sind möglich." },
+  naeherung: { label: "Nur Näherung", color: "#f97316", icon: "⚠️", text: "Für dieses Land liegen keine eigenen verlässlichen Daten vor. Angezeigt wird das Profil der ähnlichsten Nachbarregion — bitte mit lokalen Imkern abgleichen." },
+  keine:     { label: "Keine verlässlichen Daten", color: "#f87171", icon: "⛔", text: "Für diesen Standort gibt es keine verlässlichen Trachtdaten. Der Trachtkalender bleibt deshalb leer, damit er nicht in die Irre führt." },
+};
+
+// Quellen je Region (im Region-Tab einblendbar)
+// k = Quellentyp: studie (Fachzeitschrift/Hochschule), amt (Behörde/Ministerium/EU), verband (Imkerverband/Fachorganisation),
+//     presse (Nachrichtenmedien), praxis (Imker-Ratgeberportal), handel (Händler-Ratgeber — nur ergänzend)
+var QUELLEN_TYP = {
+  studie:  { label: "Studie", icon: "🔬", color: "#4ade80" },
+  amt:     { label: "Behörde", icon: "🏛️", color: "#4ade80" },
+  verband: { label: "Fachverband", icon: "🐝", color: "#a3e635" },
+  presse:  { label: "Presse", icon: "📰", color: "#fbbf24" },
+  praxis:  { label: "Praxisportal", icon: "💬", color: "#fbbf24" },
+  handel:  { label: "Händler", icon: "🛒", color: "#f97316" },
+};
+var TRACHT_QUELLEN = {
+  _alle: [
+    { k: "studie", t: "International Honey Commission: Botanical species giving unifloral honey in Europe (Apidologie 2004)", u: "https://www.ihc-platform.net/botanicalspecies.pdf" },
+    { k: "studie", t: "npj Biodiversity 2024: europaweite Blühdaten — Hopkins-Regel ~4 Tage je Breitengrad, Frühjahr verschiebt stärker als Sommer", u: "https://link.springer.com/10.1038/s44185-024-00037-7" },
+  ],
+  mitteleuropa: [
+    { k: "amt", t: "DWD Phänologie-Journal 57 (2021): Apfelblüte 26.4., Sommerlinde 18.6. (Mittel 1991–2020)", u: "https://dwdbib.dwd.de/retrosammlung/download/pdf/712970" },
+    { k: "amt", t: "Umweltbundesamt: Blühbeginn Winterraps und Apfel (DWD-Daten)", u: "https://www.umweltbundesamt.de/monitoring-zur-das/handlungsfelder/landwirtschaft/lw-i-1/indikator" },
+    { k: "amt", t: "LWG Bayern, Fachzentrum Bienen: Sommerarbeiten (Löwenzahn, Obst, Raps)", u: "https://www.lwg.bayern.de/mam/cms06/bienen/dateien/sommerarbeiten.pdf" },
+    { k: "verband", t: "Imkerverein Leonberg: Trachtbäume in Blühreihenfolge", u: "https://hp.imkerverein-leonberg.de/trachtbaeume/" },
+    { k: "praxis", t: "bienenquelle.de: Nektar- und Pollenwerte der Trachtpflanzen", u: "https://bienenquelle.de/trachtpflanzen-fuer-bienen-5/" },
+    { k: "praxis", t: "online-biene.de: Trachtpflanzen-Blühkalender", u: "https://online-biene.de/trachtpflanzenguide/" },
+  ],
+  nordwest: [
+    { k: "studie", t: "Jones et al. 2021, Communications Biology: UK-Honige 1952 vs. 2017 (Brombeere, Klee, Raps, Weißdorn, Heide, Springkraut)", u: "https://link.springer.com/10.1038/s42003-020-01562-4" },
+    { k: "studie", t: "Ratnieks & Harris (Univ. Sussex) 2023: Efeu als wichtigste Herbstquelle, Blüte Anfang Sept. bis Ende Nov.", u: "https://www.sussex.ac.uk/lasi/documents/ratnieksharris-beecraft-2023-seasonalwastageofnectarpollen.pdf" },
+    { k: "studie", t: "UK National Honey Monitoring Scheme 2018–2022 (NERC): Raps, Klee, Brombeere im Jahresverlauf", u: "https://nora.nerc.ac.uk/id/eprint/541695/1/N541695JA.pdf" },
+  ],
+  nordisch: [
+    { k: "studie", t: "Käpylä & Niemelä (1979): Flowers visited by honey bee in southern Finland (Klee, Himbeere, Linde, Weidenröschen)", u: "https://journal.fi/afs/article/download/72005/33801/96088" },
+    { k: "studie", t: "Finnische Pollenanalysen von Honig (Agricultural and Food Science)", u: "https://journal.fi/afs/article/download/5666/4865/13847" },
+    { k: "amt", t: "NordGen (Nordisches Genressourcen-Zentrum): Ernte- und Trachtzeiten in Schweden, Norwegen, Finnland", u: "https://wiki.nordgen.org/brownbee/index.php/Harvest" },
+    { k: "verband", t: "Apimondia: Schwedische Honigsorten (Frühsommer, Linde, Heide)", u: "https://www.apimondia.org/sweden_early_summer.html" },
+    { k: "presse", t: "Yle 2023: Weidenröschen und Waldhimbeere als wichtigste Sommertrachten Finnlands", u: "https://yle.fi/a/74-20049663" },
+  ],
+  baltikum: [
+    { k: "amt", t: "Visuotinė lietuvių enciklopedija (staatl. Enzyklopädie): „medunešis“ — Trachtperioden in Litauen", u: "https://www.vle.lt/straipsnis/medunesis/" },
+    { k: "verband", t: "Apimondia: Litauische Honigsorten (Raps, Linde, Buchweizen …)", u: "https://www.apimondia.org/lithuania_linden.html" },
+    { k: "presse", t: "LSM (lett. Rundfunk) mit Lettischem Imkerverband: Weiden-/Löwenzahnhonig bis Mittsommer, Linde, Heide, Goldrute", u: "https://www.lsm.lv/raksts/zinas/ekonomika/12.06.2024-sogad-gaidama-laba-medus-raza-zemas-cenas-del-tirgus-stagne.a557670/" },
+  ],
+  osteuropa: [
+    { k: "studie", t: "Gromisz (1993): Blühtermine wichtiger Trachtpflanzen in Polen 1946–86 (3.842 Beobachtungen)", u: "https://agris.fao.org/search/en/records/6471ee7e77fd37171a718fd0" },
+    { k: "amt", t: "PIORiN (poln. Pflanzenschutzbehörde): wichtige Bienenpflanzen — Phacelia, Buchweizen, Klee, Heide, Goldrute", u: "https://www.gov.pl/web/piorin/bezpieczenstwo-zapylaczy" },
+  ],
+  pannon: [
+    { k: "studie", t: "Universität Szeged: Ungarische Sortenhonige (Akazie, Raps, Sonnenblume, Linde, Seidenpflanze …)", u: "https://eviko.gmf.u-szeged.hu/index.php/eviko/article/download/6/24/38" },
+    { k: "studie", t: "Antonie (2014): Blühtermine Trachtpflanzen Sebeș, Rumänien", u: "https://www.managementjournal.usamv.ro/pdf/vol14_4/art2.pdf" },
+    { k: "presse", t: "economx.hu: Raps Mitte April bis erste Maiwoche, danach Robinie", u: "https://www.economx.hu/magyar-gazdasag/2018/05/09/nagy_a_baj_veszelyben_egy_alapveto_elelmiszer-661969/" },
+  ],
+  suedost: [
+    { k: "studie", t: "Antonie (2014): Blühtermine Trachtpflanzen Sebeș, Rumänien — Grundlage der Termine", u: "https://www.managementjournal.usamv.ro/pdf/vol14_4/art2.pdf" },
+    { k: "studie", t: "Dragoman et al. 2024: Blühphänologie Chișinău 2022–2024 (Robinie, Linde, Himbeere, Weiden) — Kontrolle für die Moldau", u: "https://repository.utm.md/bitstream/handle/5014/36957/Conf-Genetics-Physiology-Plant-Breeding-2024-p337-342.pdf?sequence=1&isAllowed=y" },
+    { k: "amt", t: "Moldauisches Landwirtschaftsministerium: Herkunftsschutz „Miere din Codrii Moldovei“ (Akazie, Linde, Honigtau)", u: "https://maia.gov.md/sites/default/files/IGP%20Miere%20din%20Codrii%20Moldovei%20Ordinul%20nr.%20%20282%20din%2014.12.2018.pdf" },
+    { k: "presse", t: "Gândul: Wanderimker — Raps im Mai, danach Akazie in Dobrudscha/Bărăgan, in Berglagen später", u: "https://www.gandul.ro/?p=9052974" },
+    { k: "studie", t: "Neamț: Waldhimbeere mit hohem Marktpotenzial (USAMV)", u: "https://managementjournal.usamv.ro/index.php/component/content/article/9-articles/1893-the-most-important-forest-fruits-from-neamt-county-and-their-harvesting-management" },
+    { k: "presse", t: "Euronews RO: Berghonige (Akazie, Kastanie, Himbeere, Honigtau) mit Gütezeichen „produs montan“", u: "https://www.euronews.ro/articole/mierea-de-bihor-obtinuta-in-varful-muntilor-povestea-unei-afaceri-de-familie-cu-t" },
+    { k: "presse", t: "Bulgarischer Rundfunk (BNR): Trachtfolge in Nordost-Bulgarien", u: "https://bnr.bg/en/post/101150617/northeastern-bulgaria-is-one-of-the-most-honey-yielding-regions-in-the-country" },
+  ],
+  medwest: [
+    { k: "studie", t: "Universidad Complutense: Phänologie und Bienenwert des valencianischen Rosmarin-Thymian-Buschlands", u: "https://revistas.ucm.es/index.php/BOCM/article/download/BOCM9292110099A/6529/7456" },
+    { k: "amt", t: "Span. Landwirtschaftsministerium (MAPA): Speik-Lavendel optimal 700–1.000 m, Blüte ab Ende Juli", u: "https://www.mapa.gob.es/ministerio/pags/biblioteca/hojas/hd_1980_16.pdf" },
+    { k: "amt", t: "IRIAF Castilla-La Mancha 2025: Blühbeginn Lavandin Ende Juni, Speik-Lavendel Mitte Juli", u: "https://iriaf.castillalamancha.es/sites/default/files/2025-10/CIAF_resultados_lavanda_Sep2025.pdf" },
+    { k: "amt", t: "Span. Umweltministerium (MITECO): Rosmarin auf der ganzen Halbinsel außer im feuchten Norden, 0–1.600 m", u: "https://www.miteco.gob.es/content/dam/miteco/es/biodiversidad/temas/inventarios-nacionales/iect_rosmarinus_officinalis_tcm30-164104.pdf" },
+    { k: "amt", t: "AOP Miel de Corse (INAO): sechs Sorten — Printemps, Maquis de printemps, Miellats, Châtaigneraie, Maquis d'été, Maquis d'automne", u: "https://www.inao.gouv.fr/node/1722/printable/pdf" },
+    { k: "amt", t: "Visit Corsica: Erntezeiten der korsischen AOP-Honige (Baumheide, Honigtau Mai–Sept., Erdbeerbaum Okt.–Feb.)", u: "https://www.visit-corsica.com/fr/La-destination-Corse/Inspirations-corses/Inspirations-gourmandes/Le-miel-corse" },
+    { k: "amt", t: "Comunitat Valenciana: Orangenblüte März–April", u: "https://www.comunitatvalenciana.com/es/inspirate/naranjos-en-flor" },
+    { k: "amt", t: "Diputación de Cáceres: Honigtau von Steineiche (Aug./Sept., alle 3–4 Jahre)", u: "https://archivo.dip-caceres.es/wp-content/uploads/2024/01/04-064-001-la_apicultura.pdf" },
+    { k: "handel", t: "Mediterrane Trachtpflanzen mit Blühzeiten (Mandel, Baumheide, Schopflavendel) — Händler-Ratgeber, nur ergänzend", u: "https://aceitecsb.com/en/?p=12458" },
+  ],
+  atliber: [
+    { k: "studie", t: "Seijo et al. (1997): Kastanienhonig Galiciens — Blüte Mitte Juni bis Mitte Juli", u: "https://dialnet.unirioja.es/descarga/articulo/66608.pdf" },
+    { k: "studie", t: "Rodríguez-Flores et al. (2012): Eukalyptushonig Galicien — Winterblüte", u: "https://revistas.usal.es/index.php/polen/article/download/10306/10738" },
+    { k: "amt", t: "IGP Miel de Galicia (Herkunftsschutz): Sorten Eukalyptus, Kastanie, Brombeere, Heide", u: "https://www.infoagro.com/Denominaciones/denominacion_origen.asp?id=244&idp=34&p=12" },
+  ],
+  medost: [
+    { k: "studie", t: "Xagoraris et al. (2021): Greek Honey Authentication — Blühzeiten Tabelle 1 (Heide-Zeilen dort vertauscht, hier korrigiert)", u: "https://encyclopedia.pub/entry/history/show/52047" },
+    { k: "amt", t: "Enterprise Greece: Kiefernhonig > 60 % der griechischen Produktion", u: "https://www.enterprisegreece.gov.gr/en/trade/key-sectors/food-beverage/greek-honey/" },
+    { k: "studie", t: "IntechOpen 2025: Kiefernhonig-Produktion v. a. in Küstenkiefernwäldern (Muğla, Griechenland)", u: "https://www.intechopen.com/online-first/1256792" },
+    { k: "amt", t: "Region Zentralmakedonien: Chalkidiki als Zentrum der griechischen Imkerei (Kiefernhonig)", u: "https://visit-centralmacedonia.gr/en/what-to-do/80/gastronomy/83/halkidiki-honey-" },
+  ],
+  marmara: [
+    { k: "studie", t: "Sıralı & Deveci (2002): Trachtpflanzen Thrakiens mit Blühmonaten (Uludağ Arıcılık Dergisi)", u: "https://dergipark.org.tr/en/download/article-file/143592" },
+    { k: "presse", t: "NTV mit Istanbuler Imkerverband: Sonnenblumen-Ernte im August, Kastanie, Linde", u: "https://www.ntv.com.tr/galeri/turkiye/istanbuldaki-aricilar-icin-hasat-vakti,_h0MJf2O2U2-HuhX4mu17A" },
+    { k: "presse", t: "Milliyet: Karaçalı (Christusdorn) blüht nur ca. 2 Wochen im Juni", u: "https://www.milliyet.com.tr/galeri/onun-icin-kilometrelerce-yol-geliyorlar-yilda-sadece-15-gun-6527865" },
+  ],
+  adria: [
+    { k: "amt", t: "EU-Herkunftsschutz „Dalmatinski med“ (Salbei, Christusdorn, Bohnenkraut, Heide, Mandarine)", u: "https://eur-lex.europa.eu/eli/C/2024/2510/oj" },
+    { k: "amt", t: "EU-Herkunftsschutz „Istarski med“ (Robinie, Salbei, Kastanie, Linde, Honigtau)", u: "https://eur-lex.europa.eu/eli/C/2024/2110/oj/eng" },
+    { k: "studie", t: "Kroatischer Salbeihonig (Kvarner): Blüte ab Anfang Mai", u: "https://www.bib.irb.hr/485867" },
+  ],
+  itnord: [
+    { k: "amt", t: "I mieli uniflorali italiani (nationales Honigregister, via Gemeinde Limana) — Robinie Mitte Mai, Löwenzahn März–Mai", u: "https://limana-api.municipiumapp.it/s3/3585/allegati/notizie/2026-news/presentazione-ger-limana-2026-16-9.pdf" },
+    { k: "verband", t: "Osservatorio Nazionale Miele: Jahresbericht Produktion 2025", u: "https://www.apicoltoremoderno.it/wp-content/uploads/2026/03/Report-annuale-Monitoraggio-produzione-e-mercato-del-miele-stagione-2025-2.pdf" },
+  ],
+  itsued: [
+    { k: "verband", t: "Osservatorio Nazionale Miele: Zitrus, Sulla, Kastanie", u: "https://www.apicoltoremoderno.it/wp-content/uploads/2026/03/Report-annuale-Monitoraggio-produzione-e-mercato-del-miele-stagione-2025-2.pdf" },
+    { k: "verband", t: "Slow Food Presidio: Thymianhonig der Monti Iblei (Thymus capitatus, Sommer)", u: "https://www.fondazioneslowfood.com/it/presidi-slow-food/miele-di-timo-ibleo/" },
+  ],
+  frankreich: [
+    { k: "amt", t: "Département Loire-Atlantique / UNAPLA: Honige der Region (Heide, Kastanie, Linde, Buchweizen, Raps, Akazie)", u: "https://abp.bzh/pdfs/4/41265-cp_concours_des_miels2016.pdf" },
+    { k: "amt", t: "FranceAgriMer: Filière apicole 2026 (Anteile der Sorten)", u: "https://www.franceagrimer.fr/sites/default/files/2026-02/01_FICHE_FILIERE_APICULTURE_2026.pdf" },
+    { k: "amt", t: "Ministère de l'Agriculture: Bienenpflanzen mit Blühmonaten", u: "https://agriculture.gouv.fr/telecharger/85673" },
+    { k: "presse", t: "Réussir Apiculture: Sonnenblume Anfang Juli bis August", u: "https://www.reussir.fr/apiculture/la-miellee-irreguliere-du-tournesol" },
+  ],
+};
+
+// Länder → Region + Datenlage. r kann eine Funktion (lat, lon) sein.
+var LAENDER = {
+  DE: { n: "Deutschland", r: "mitteleuropa", q: "gut" },
+  AT: { n: "Österreich", r: "mitteleuropa", q: "gut" },
+  CH: { n: "Schweiz", r: function(la, lo) { return (la < 46.45 && lo > 8.4) ? "itnord" : "mitteleuropa"; }, q: "gut" },
+  LI: { n: "Liechtenstein", r: "mitteleuropa", q: "gut" },
+  LU: { n: "Luxemburg", r: "mitteleuropa", q: "mittel" },
+  CZ: { n: "Tschechien", r: "mitteleuropa", q: "mittel" },
+  SK: { n: "Slowakei", r: function(la) { return la < 48.4 ? "pannon" : "mitteleuropa"; }, q: "mittel" },
+  SI: { n: "Slowenien", r: function(la, lo) { return (la < 45.75 && lo < 14.0) ? "adria" : "mitteleuropa"; }, q: "mittel" },
+  GB: { n: "Vereinigtes Königreich", r: "nordwest", q: "gut" },
+  IE: { n: "Irland", r: "nordwest", q: "mittel" },
+  NL: { n: "Niederlande", r: "nordwest", q: "mittel" },
+  BE: { n: "Belgien", r: "nordwest", q: "mittel" },
+  DK: { n: "Dänemark", r: "nordwest", q: "mittel" },
+  SE: { n: "Schweden", r: "nordisch", q: "mittel" },
+  NO: { n: "Norwegen", r: "nordisch", q: "mittel" },
+  FI: { n: "Finnland", r: "nordisch", q: "mittel" },
+  LT: { n: "Litauen", r: "baltikum", q: "gut" },
+  LV: { n: "Lettland", r: "baltikum", q: "mittel" },
+  EE: { n: "Estland", r: "baltikum", q: "mittel" },
+  PL: { n: "Polen", r: "osteuropa", q: "mittel" },
+  HU: { n: "Ungarn", r: "pannon", q: "gut" },
+  RO: { n: "Rumänien", r: function(la, lo) { return lo < 22.5 ? "pannon" : "suedost"; }, q: function(la, lo, el) { return (lo >= 25.8 && la >= 45.6 && !(typeof el === "number" && el < 250)) ? "mittel" : "gut"; } },
+  BG: { n: "Bulgarien", r: "suedost", q: "mittel" },
+  RS: { n: "Serbien", r: function(la) { return la >= 44.5 ? "pannon" : "suedost"; }, q: "mittel" },
+  HR: { n: "Kroatien", r: function(la, lo) { return (la < 44.6 || lo < 15.2) ? "adria" : "pannon"; }, q: "mittel" },
+  MD: { n: "Moldau", r: "suedost", q: "gut" },
+  BA: { n: "Bosnien und Herzegowina", r: function(la) { return la < 43.6 ? "adria" : "suedost"; }, q: "naeherung" },
+  ME: { n: "Montenegro", r: function(la, lo) { return (la < 42.6 && lo < 19.4) ? "adria" : "suedost"; }, q: "naeherung" },
+  MK: { n: "Nordmazedonien", r: "suedost", q: "naeherung" },
+  XK: { n: "Kosovo", r: "suedost", q: "naeherung" },
+  AL: { n: "Albanien", r: "medost", q: "mittel" },
+  GR: { n: "Griechenland", r: "medost", q: "gut" },
+  CY: { n: "Zypern", r: "medost", q: "naeherung" },
+  MT: { n: "Malta", r: "medost", q: "naeherung" },
+  TR: { n: "Türkei", r: function(la, lo) { if (la >= 40.0 && lo < 31.0) return "marmara"; if ((lo < 29.6 && la < 40.0) || (la < 37.3 && lo < 36.5)) return "medost"; return null; }, q: function(la, lo) { return (la >= 40.0 && lo < 31.0) ? "mittel" : "naeherung"; } },
+  ES: { n: "Spanien", r: function(la, lo) { if (la < 30) return null; return ((lo < -6.8 && la > 41.8) || (la > 42.9 && lo < -1.7)) ? "atliber" : "medwest"; }, q: "gut" },
+  PT: { n: "Portugal", r: function(la, lo) { if (lo < -12) return null; return la >= 40.0 ? "atliber" : "medwest"; }, q: "mittel" },
+  AD: { n: "Andorra", r: "medwest", q: "naeherung" },
+  IT: { n: "Italien", r: function(la) { return la >= 43.5 ? "itnord" : "itsued"; }, q: function(la) { return la >= 43.5 ? "gut" : "mittel"; } },
+  SM: { n: "San Marino", r: "itnord", q: "gut" },
+  VA: { n: "Vatikanstadt", r: "itsued", q: "mittel" },
+  MC: { n: "Monaco", r: "medwest", q: "mittel" },
+  FR: { n: "Frankreich", r: function(la, lo) { return ((la < 44.6 && lo > 2.5) || (lo > 8.5 && la < 43.1)) ? "medwest" : "frankreich"; }, q: "mittel" },
+  UA: { n: "Ukraine", r: function(la) { return la >= 49 ? "osteuropa" : "suedost"; }, q: "naeherung" },
+  BY: { n: "Belarus", r: "baltikum", q: "naeherung" },
+  RU: { n: "Russland", r: function(la, lo) { if (lo >= 45) return null; if (la < 47.5) return "suedost"; return la < 54 ? "osteuropa" : "baltikum"; }, q: "naeherung" },
+  IS: { n: "Island", r: null, q: "keine" },
+  // Sondergebiete mit eigenem Ländercode in der Ortssuche
+  IM: { n: "Isle of Man", r: "nordwest", q: "mittel" },
+  JE: { n: "Jersey", r: "nordwest", q: "mittel" },
+  GG: { n: "Guernsey", r: "nordwest", q: "mittel" },
+  AX: { n: "Åland", r: "nordisch", q: "mittel" },
+  GI: { n: "Gibraltar", r: "medwest", q: "naeherung" },
+  FO: { n: "Färöer", r: null, q: "keine" },
+  SJ: { n: "Svalbard", r: null, q: "keine" },
+};
+
+// Grobe Ländererkennung für frei eingegebene Koordinaten: Bounding-Box + nächster Referenzort
+var LAND_BOX = {
+  DE: [47.27, 55.06, 5.87, 15.04], AT: [46.37, 49.02, 9.53, 17.16], CH: [45.82, 47.81, 5.96, 10.49], LU: [49.45, 50.18, 5.73, 6.53],
+  CZ: [48.55, 51.06, 12.09, 18.86], SK: [47.73, 49.61, 16.83, 22.57], SI: [45.42, 46.88, 13.38, 16.61], HU: [45.74, 48.59, 16.11, 22.9],
+  PL: [49.0, 54.84, 14.12, 24.15], NL: [50.75, 53.56, 3.36, 7.23], BE: [49.5, 51.5, 2.54, 6.41], DK: [54.56, 57.75, 8.07, 15.2],
+  GB: [49.9, 60.86, -8.65, 1.77], IE: [51.42, 55.39, -10.48, -5.99], FR: [41.36, 51.09, -4.79, 9.56], ES: [27.6, 43.79, -18.2, 4.33],
+  PT: [32.6, 42.15, -31.3, -6.19], IT: [36.65, 47.09, 6.63, 18.52], MT: [35.8, 36.08, 14.18, 14.58], GR: [34.8, 41.75, 19.37, 28.25],
+  CY: [34.56, 35.7, 32.27, 34.6], AL: [39.64, 42.66, 19.26, 21.06], MK: [40.85, 42.37, 20.45, 23.04], ME: [41.85, 43.56, 18.43, 20.36],
+  BA: [42.55, 45.28, 15.72, 19.62], HR: [42.39, 46.55, 13.49, 19.45], RS: [42.23, 46.19, 18.82, 23.01], XK: [41.86, 43.27, 20.01, 21.79],
+  BG: [41.23, 44.22, 22.36, 28.61], RO: [43.62, 48.27, 20.26, 29.76], MD: [45.47, 48.49, 26.62, 30.13], UA: [44.38, 52.38, 22.14, 40.23],
+  BY: [51.26, 56.17, 23.18, 32.78], LT: [53.9, 56.45, 20.94, 26.84], LV: [55.67, 58.09, 20.97, 28.24], EE: [57.52, 59.68, 21.76, 28.21],
+  FI: [59.8, 70.09, 20.55, 31.59], SE: [55.34, 69.06, 11.11, 24.17], NO: [57.96, 71.19, 4.65, 31.1], IS: [63.3, 66.6, -24.5, -13.5],
+  TR: [35.8, 42.1, 26.0, 44.8], RU: [41.2, 70.0, 27.3, 60.0], LI: [47.05, 47.27, 9.47, 9.64], AD: [42.43, 42.66, 1.41, 1.79],
+};
+var LAND_ORTE = [
+  ["DE",52.52,13.41],["DE",53.55,9.99],["DE",48.14,11.58],["DE",50.94,6.96],["DE",51.05,13.74],["DE",48.78,9.18],["DE",54.32,10.13],["DE",49.45,11.08],["DE",47.99,7.85],["DE",50.11,8.68],["DE",52.27,8.05],["DE",49.01,12.10],
+  ["AT",48.21,16.37],["AT",47.07,15.44],["AT",47.27,11.39],["AT",47.80,13.04],["AT",46.62,14.31],["AT",48.31,14.29],
+  ["CH",47.38,8.54],["CH",46.95,7.45],["CH",46.20,6.14],["CH",46.00,8.95],["CH",47.56,7.59],
+  ["LU",49.61,6.13],["LI",47.14,9.52],
+  ["CZ",50.08,14.44],["CZ",49.19,16.61],["CZ",49.82,18.26],["CZ",48.97,14.47],
+  ["SK",48.15,17.11],["SK",48.72,21.26],["SK",49.22,18.74],
+  ["SI",46.06,14.51],["SI",46.56,15.65],["SI",45.55,13.73],
+  ["HU",47.50,19.04],["HU",46.25,20.15],["HU",47.53,21.63],["HU",46.07,18.23],["HU",47.68,17.63],
+  ["PL",52.23,21.01],["PL",50.06,19.94],["PL",54.35,18.65],["PL",51.11,17.04],["PL",52.41,16.93],["PL",53.13,23.16],["PL",51.25,22.57],
+  ["NL",52.37,4.90],["NL",53.22,6.57],["NL",51.44,5.47],["BE",50.85,4.35],["BE",51.22,4.40],["BE",50.63,5.57],
+  ["DK",55.68,12.57],["DK",56.16,10.21],["DK",57.05,9.92],
+  ["GB",51.51,-0.13],["GB",53.48,-2.24],["GB",55.95,-3.19],["GB",51.48,-3.18],["GB",54.60,-5.93],["GB",57.48,-4.22],["GB",50.37,-4.14],
+  ["IE",53.35,-6.26],["IE",51.90,-8.47],["IE",53.27,-9.05],
+  ["FR",48.86,2.35],["FR",45.76,4.84],["FR",43.30,5.37],["FR",44.84,-0.58],["FR",48.11,-1.68],["FR",48.57,7.75],["FR",43.60,1.44],["FR",47.22,-1.55],["FR",50.63,3.06],["FR",42.70,9.45],["FR",45.19,5.72],
+  ["ES",40.42,-3.70],["ES",41.39,2.17],["ES",39.47,-0.38],["ES",37.39,-5.98],["ES",43.26,-2.93],["ES",42.88,-8.54],["ES",37.18,-3.60],["ES",41.65,-0.88],["ES",43.36,-5.85],["ES",28.47,-16.25],["ES",39.57,2.65],
+  ["PT",38.72,-9.14],["PT",41.15,-8.61],["PT",37.02,-7.93],["PT",40.21,-8.43],
+  ["IT",41.90,12.50],["IT",45.46,9.19],["IT",40.85,14.27],["IT",38.12,13.36],["IT",45.07,7.69],["IT",43.77,11.26],["IT",39.22,9.12],["IT",41.12,16.87],["IT",46.50,11.35],["IT",45.44,12.32],["IT",38.11,15.65],
+  ["MT",35.90,14.51],["GR",37.98,23.73],["GR",40.64,22.94],["GR",35.34,25.14],["GR",39.64,22.42],["GR",38.25,21.73],["GR",39.67,20.85],
+  ["CY",35.17,33.36],["AL",41.33,19.82],["AL",40.47,19.49],["MK",41.99,21.43],["ME",42.44,19.26],["BA",43.86,18.41],["BA",44.77,17.19],
+  ["HR",45.81,15.98],["HR",43.51,16.44],["HR",45.33,14.44],["HR",45.55,18.69],["HR",42.65,18.09],["RS",44.79,20.45],["RS",45.27,19.83],["RS",43.32,21.90],["XK",42.66,21.17],
+  ["BG",42.70,23.32],["BG",43.21,27.91],["BG",42.15,24.75],["BG",43.85,25.97],["RO",44.43,26.10],["RO",46.77,23.62],["RO",47.16,27.59],["RO",45.75,21.23],["RO",44.18,28.63],["RO",45.80,24.15],
+  ["MD",47.01,28.86],["UA",50.45,30.52],["UA",49.84,24.03],["UA",46.48,30.73],["UA",49.99,36.23],["UA",48.47,35.05],["BY",53.90,27.57],["BY",52.10,23.69],
+  ["LT",54.69,25.28],["LT",54.90,23.89],["LT",55.71,21.14],["LV",56.95,24.11],["LV",55.87,26.54],["EE",59.44,24.75],["EE",58.38,26.72],
+  ["FI",60.17,24.94],["FI",61.50,23.76],["FI",65.01,25.47],["FI",62.24,25.75],["SE",59.33,18.07],["SE",57.71,11.97],["SE",55.60,13.00],["SE",63.83,20.26],["SE",65.58,22.15],["SE",60.67,17.14],
+  ["NO",59.91,10.75],["NO",60.39,5.32],["NO",63.43,10.40],["NO",69.65,18.96],["NO",58.97,5.73],["IS",64.15,-21.94],["IS",65.68,-18.09],
+  ["TR",41.01,28.98],["TR",38.42,27.14],["TR",39.93,32.86],["TR",36.89,30.71],["RU",55.76,37.62],["RU",59.94,30.31],["RU",54.71,20.51],["RU",53.20,50.15],["AD",42.51,1.52],
 ];
 
+function guessCountry(lat, lon) {
+  var best = null, bestD = 1e9;
+  for (var i = 0; i < LAND_ORTE.length; i++) {
+    var o = LAND_ORTE[i], b = LAND_BOX[o[0]];
+    if (b && (lat < b[0] || lat > b[1] || lon < b[2] || lon > b[3])) continue;
+    var dl = (o[1] - lat), dn = (o[2] - lon) * Math.cos(lat * Math.PI / 180);
+    var d = dl * dl + dn * dn;
+    if (d < bestD) { bestD = d; best = o[0]; }
+  }
+  // Mehr als ca. 4° vom nächsten Referenzort entfernt → kein sicheres Land
+  return bestD < 16 ? best : null;
+}
+
+function countryFromName(name) {
+  if (!name) return null;
+  var m = String(name).match(/\(([^()]+)\)\s*$/);
+  if (!m) return null;
+  var n = m[1].trim().toLowerCase();
+  for (var cc in LAENDER) { if (LAENDER[cc].n.toLowerCase() === n) return cc; }
+  return null;
+}
+
+// Lokale Klimazonen, die vom Profil ihrer Region deutlich abweichen (zusätzliche Verschiebung in Tagen)
+var KLIMAZONEN = [
+  { name: "Westliche Schwarzmeerküste", cc: ["BG", "RO"], boxes: [[42.0, 43.95, 27.4, 28.7], [43.7, 45.3, 28.3, 29.8]], tage: 14, q: "mittel",
+    text: "Das kühle Meer verzögert das Frühjahr an der Küste. Imker berichten von Robinienblüte erst Mitte bis Ende Mai — Korrektur +14 Tage (Näherung)." },
+];
+var DATENLAGE_RANG = { gut: 0, mittel: 1, naeherung: 2, keine: 3 };
+function schlechter(a, b) { return DATENLAGE_RANG[a] >= DATENLAGE_RANG[b] ? a : b; }
+function inBox(la, lo, b) { return la >= b[0] && la <= b[1] && lo >= b[2] && lo <= b[3]; }
+
+function mdToDoy(md) {
+  var p = md.split("-");
+  var d = new Date(2001, parseInt(p[0], 10) - 1, parseInt(p[1], 10));
+  return Math.round((d - new Date(2001, 0, 1)) / 86400000);
+}
+function doyToMD(doy) {
+  doy = ((Math.round(doy) % 365) + 365) % 365;
+  var d = new Date(2001, 0, 1 + doy);
+  return [d.getMonth(), d.getDate()];
+}
+function mdToDoyArr(md) { return Math.round((new Date(2001, md[0], md[1]) - new Date(2001, 0, 1)) / 86400000); }
+// Frühjahr verschiebt sich voll, Hochsommer etwa halb, Spätsommer/Herbst kaum
+function seasonFactor(doy) {
+  if (doy >= 335 || doy < 135) return 1;
+  if (doy > 230) return 0;
+  if (doy > 196) return 0.5;
+  return 1 - 0.5 * (doy - 135) / 61;
+}
+
+// Hauptfunktion: Standort → Trachten, Region, Datenlage, Schwarmzeit
+function getTrachtInfo(standort, fallbackElev) {
+  var lat = (standort && typeof standort.lat === "number") ? standort.lat : 48.14;
+  var lon = (standort && typeof standort.lon === "number") ? standort.lon : 11.58;
+  var elev = (standort && typeof standort.elevation === "number") ? standort.elevation : (typeof fallbackElev === "number" ? fallbackElev : null);
+  var cc = standort && standort.cc ? String(standort.cc).toUpperCase() : null;
+  var ccGuessed = false;
+  if (!cc) { cc = countryFromName(standort && standort.name); }
+  if (!cc) { cc = guessCountry(lat, lon); ccGuessed = !!cc; }
+  var land = cc ? LAENDER[cc] : null;
+  var regionKey = null, q = "keine";
+  var notes = [];
+  if (land) {
+    regionKey = typeof land.r === "function" ? land.r(lat, lon) : land.r;
+    q = typeof land.q === "function" ? land.q(lat, lon, elev) : land.q;
+    if (!regionKey) q = "keine";
+  }
+  // Polargrenze: nördlich ~68,5° praktisch keine Bienenhaltung, ab 66° nur vereinzelt
+  if (regionKey && lat > 68.5) { regionKey = null; q = "keine"; notes.push("Nördlich von etwa 68,5° wird praktisch nicht geimkert — keine Trachtdaten."); }
+  else if (regionKey && lat > 66.0) { q = schlechter(q, "naeherung"); notes.push("Nördlich des Polarkreises wird nur vereinzelt geimkert — die Angaben sind eine grobe Näherung."); }
+  var zone = null;
+  if (regionKey) KLIMAZONEN.forEach(function(z) { if (!zone && z.cc.indexOf(cc) >= 0 && z.boxes.some(function(b) { return inBox(lat, lon, b); })) zone = z; });
+  if (zone) { q = schlechter(q, zone.q); notes.push(zone.name + ": " + zone.text); }
+  var info = { cc: cc, ccGuessed: ccGuessed, landName: land ? land.n : (standort && standort.country) || null, regionKey: regionKey, region: null, quality: q, elevation: elev, trachten: [], schwarm: null, shiftDays: 0, notes: notes, zone: zone };
+  if (!regionKey) return info;
+  var R = TRACHT_REGIONEN[regionKey];
+  info.region = R;
+  var latShift = (lat - R.ref[0]) * 4;
+  var elevShift = elev != null ? ((elev - R.ref[1]) / 100) * 3 : 0;
+  var base = Math.max(-45, Math.min(45, latShift + elevShift + (zone ? zone.tage : 0)));
+  info.shiftDays = Math.round(base);
+  function shiftMD(md) { var d = mdToDoy(md); return doyToMD(d + base * seasonFactor(d)); }
+  R.t.forEach(function(x) {
+    if (x.minLat != null && lat < x.minLat) return;
+    if (x.maxLat != null && lat > x.maxLat) return;
+    if (x.minLon != null && lon < x.minLon) return;
+    if (x.maxLon != null && lon > x.maxLon) return;
+    if (x.minElev != null && (elev == null || elev < x.minElev)) return;
+    if (x.maxElev != null && elev != null && elev > x.maxElev) return;
+    if (x.only && x.only.indexOf(cc) < 0) return;
+    if (x.not && x.not.indexOf(cc) >= 0) return;
+    if (x.box && !inBox(lat, lon, x.box)) return;
+    if (x.notBox && inBox(lat, lon, x.notBox)) return;
+    var P = PFLANZEN[x.p];
+    var st = x.fix ? doyToMD(mdToDoy(x.s)) : shiftMD(x.s), en = x.fix ? doyToMD(mdToDoy(x.e)) : shiftMD(x.e);
+    info.trachten.push({ key: x.p, name: P.name, emoji: P.emoji, color: P.color, hint: x.hint || P.hint, start: st, end: en });
+  });
+  info.schwarm = { start: shiftMD(R.sw[0]), end: shiftMD(R.sw[1]) };
+  return info;
+}
+
+
+const STANDORTE = [
+  { name: "München", lat: 48.14, lon: 11.58, cc: "DE", elevation: 520 },
+  { name: "Berlin", lat: 52.52, lon: 13.41, cc: "DE", elevation: 34 },
+  { name: "Hamburg", lat: 53.55, lon: 9.99, cc: "DE", elevation: 6 },
+  { name: "Köln", lat: 50.94, lon: 6.96, cc: "DE", elevation: 53 },
+  { name: "Frankfurt", lat: 50.11, lon: 8.68, cc: "DE", elevation: 112 },
+  { name: "Stuttgart", lat: 48.78, lon: 9.18, cc: "DE", elevation: 245 },
+  { name: "Nürnberg", lat: 49.45, lon: 11.08, cc: "DE", elevation: 309 },
+  { name: "Dresden", lat: 51.05, lon: 13.74, cc: "DE", elevation: 113 },
+  { name: "Freiburg", lat: 47.99, lon: 7.85, cc: "DE", elevation: 278 },
+  { name: "Wien", lat: 48.21, lon: 16.37, cc: "AT", elevation: 190 },
+  { name: "Zürich", lat: 47.38, lon: 8.54, cc: "CH", elevation: 408 },
+  { name: "Salzburg", lat: 47.80, lon: 13.04, cc: "AT", elevation: 424 },
+];
+
+// Sicherheitsabfrage vor dem Löschen
+function confirmDelete(text) {
+  return window.confirm("⚠️ " + text + "\n\nDas Löschen kann nicht rückgängig gemacht werden.");
+}
+
 function isInRange(date, start, end, year) {
-  return date >= new Date(year, start[0], start[1]) && date <= new Date(year, end[0], end[1]);
+  var s = new Date(year, start[0], start[1]), e = new Date(year, end[0], end[1], 23, 59);
+  if (s <= e) return date >= s && date <= e;
+  return date >= s || date <= e; // Zeitraum über den Jahreswechsel (z. B. Nov–Apr)
 }
 function getDaysInMonth(y, m) { return new Date(y, m + 1, 0).getDate(); }
 function getFirstDayOfMonth(y, m) { const d = new Date(y, m, 1).getDay(); return d === 0 ? 6 : d - 1; }
@@ -152,7 +736,9 @@ function SchwarmzeitKalender() {
 
   // Location state
   const [standort, setStandort] = useState(() => loadData("sz_standort", STANDORTE[0]));
-  const [trachten, setTrachten] = useState(() => getTrachtenForLat(loadData("sz_standort", STANDORTE[0]).lat || 48.14));
+  const trachtInfo = useMemo(() => getTrachtInfo(standort), [standort]);
+  const trachten = trachtInfo.trachten;
+  const [showQuellen, setShowQuellen] = useState(false);
   const [showOrtAuswahl, setShowOrtAuswahl] = useState(false);
   const [customLat, setCustomLat] = useState("");
   const [customLon, setCustomLon] = useState("");
@@ -165,6 +751,8 @@ function SchwarmzeitKalender() {
   const [ernten, setErnten] = useState(() => loadData("sz_ernten", []));
   const [showAddErnte, setShowAddErnte] = useState(false);
   const [ernteForm, setErnteForm] = useState({ volkId: null, tracht: "", kg: "", datum: fmt(TODAY), notiz: "" });
+  const [ernteEditId, setErnteEditId] = useState(null);
+  const [noteEdit, setNoteEdit] = useState(null); // { dateKey, idx, text, volkId }
 
   // Stockkarte
   const [stockkarten, setStockkarten] = useState(() => loadData("sz_stockkarten", []));
@@ -172,6 +760,7 @@ function SchwarmzeitKalender() {
   const [showSkForm, setShowSkForm] = useState(false);
   const [skForm, setSkForm] = useState({ datum: fmt(TODAY), volkId: null, staerke: 0, wabensitz: 0, sanftmut: 0, futtermenge: 0, eier: false, offeneBrut: false, verdeckelteBrut: false, nachschaffung: false, schwarmzellen: false, weiselbecher: false, koeniginGesehen: false, koeniginJahr: "", honigwaben: "", futtergabe: "", notiz: "" });
   const [skDetail, setSkDetail] = useState(null);
+  const [skEditId, setSkEditId] = useState(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceText, setVoiceText] = useState("");
   const [voiceSupported] = useState(() => typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window));
@@ -287,7 +876,7 @@ function SchwarmzeitKalender() {
   useEffect(() => { saveData("sz_voelker", voelker); }, [voelker]);
   useEffect(() => { saveData("sz_kontrollen", kontrollen); }, [kontrollen]);
   useEffect(() => { saveData("sz_notizen", notizen); }, [notizen]);
-  useEffect(() => { saveData("sz_standort", standort); setTrachten(getTrachtenForLat(standort.lat || 48.14)); }, [standort]);
+  useEffect(() => { saveData("sz_standort", standort); }, [standort]);
   useEffect(() => { saveData("sz_ernten", ernten); }, [ernten]);
   useEffect(() => { saveData("sz_stockkarten", stockkarten); }, [stockkarten]);
 
@@ -314,6 +903,9 @@ function SchwarmzeitKalender() {
       .then(data => {
         if (data.error) throw new Error(data.reason || "API-Fehler");
         if (!data.daily) throw new Error("Keine Tagesdaten");
+        if (typeof data.elevation === "number") {
+          setStandort(prev => (prev && prev.lat === loc.lat && prev.lon === loc.lon && typeof prev.elevation !== "number") ? { ...prev, elevation: Math.round(data.elevation) } : prev);
+        }
         const d = data.daily;
         const w = {};
         d.time.forEach((t, i) => {
@@ -358,7 +950,7 @@ function SchwarmzeitKalender() {
       });
   }, []);
 
-  useEffect(() => { fetchWeather(standort); }, [standort, fetchWeather]);
+  useEffect(() => { fetchWeather(standort); }, [standort.lat, standort.lon, fetchWeather]);
 
   // Geocoding search
   const searchOrt = useCallback(() => {
@@ -373,6 +965,9 @@ function SchwarmzeitKalender() {
             name: `${r.name}${r.admin1 ? ', ' + r.admin1 : ''}${r.country ? ' (' + r.country + ')' : ''}`,
             lat: r.latitude,
             lon: r.longitude,
+            cc: r.country_code || null,
+            country: r.country || null,
+            elevation: typeof r.elevation === "number" ? Math.round(r.elevation) : undefined,
           })));
         } else {
           setSearchResults([]);
@@ -412,10 +1007,23 @@ function SchwarmzeitKalender() {
   };
 
   const deleteNote = (dateKey, idx) => {
+    const note = (notizen[dateKey] || [])[idx];
+    if (!confirmDelete("Notiz wirklich löschen?" + (note ? "\n„" + note.text + "“" : ""))) return;
     setNotizen(prev => {
       const n = { ...prev }; n[dateKey] = n[dateKey].filter((_, i) => i !== idx);
       if (n[dateKey].length === 0) delete n[dateKey]; return n;
     });
+    setNoteEdit(null);
+  };
+
+  const updateNote = () => {
+    if (!noteEdit || !noteEdit.text.trim()) return;
+    setNotizen(prev => {
+      const n = { ...prev };
+      n[noteEdit.dateKey] = (n[noteEdit.dateKey] || []).map((x, i) => i === noteEdit.idx ? { ...x, text: noteEdit.text.trim(), volkId: noteEdit.volkId } : x);
+      return n;
+    });
+    setNoteEdit(null);
   };
 
   const addVolk = () => {
@@ -425,14 +1033,27 @@ function SchwarmzeitKalender() {
     setNewVolkName(""); setShowAddVolk(false);
   };
 
-  const removeVolk = (id) => setVoelker(prev => prev.filter(v => v.id !== id));
+  const removeVolk = (id) => {
+    const v = voelker.find(x => x.id === id);
+    const nSk = stockkarten.filter(s => s.volkId === id).length;
+    const nEr = ernten.filter(e => e.volkId === id).length;
+    let msg = "Volk „" + (v ? v.name : "") + "“ wirklich löschen?";
+    if (nSk || nEr) msg += "\n\nZugehörige Einträge (" + nSk + " Durchsichten, " + nEr + " Ernten) bleiben gespeichert, sind danach aber keinem Volk mehr zugeordnet.";
+    if (!confirmDelete(msg)) return;
+    setVoelker(prev => prev.filter(x => x.id !== id));
+  };
+  const renameVolk = (id) => {
+    const v = voelker.find(x => x.id === id); if (!v) return;
+    const name = window.prompt("Neuer Name für „" + v.name + "“:", v.name);
+    if (name && name.trim()) setVoelker(prev => prev.map(x => x.id === id ? { ...x, name: name.trim() } : x));
+  };
   const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y-1); } else setMonth(m => m-1); };
   const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y+1); } else setMonth(m => m+1); };
 
   const daysInMonth = getDaysInMonth(year, month);
   const firstDay = getFirstDayOfMonth(year, month);
-  const isSchwarmzeit = (date) => isInRange(date, SCHWARMZEIT.start, SCHWARMZEIT.end, year);
-  const getTrachten = (date) => trachten.filter(t => isInRange(date, t.start, t.end, year));
+  const isSchwarmzeit = (date) => !!trachtInfo.schwarm && isInRange(date, trachtInfo.schwarm.start, trachtInfo.schwarm.end, date.getFullYear());
+  const getTrachten = (date) => trachten.filter(t => isInRange(date, t.start, t.end, date.getFullYear()));
   const hasKontrolle = (dk) => kontrollen[dk] && Object.values(kontrollen[dk]).some(Boolean);
   const hasNotiz = (dk) => notizen[dk] && notizen[dk].length > 0;
   const isToday = (day) => day === TODAY.getDate() && month === TODAY.getMonth() && year === TODAY.getFullYear();
@@ -491,7 +1112,7 @@ function SchwarmzeitKalender() {
         <div style={{ padding: "22px 0 14px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 8 }}>
             <div>
-              <h1 onTouchStart={function() { window._gameTimer = setTimeout(function() { setShowGame(true); }, 2000); }} onTouchEnd={function() { clearTimeout(window._gameTimer); }} onMouseDown={function() { window._gameTimer = setTimeout(function() { setShowGame(true); }, 2000); }} onMouseUp={function() { clearTimeout(window._gameTimer); }} style={{ fontSize: 30, fontWeight: 800, margin: 0, color: C.accent, letterSpacing: -1, cursor: "pointer", userSelect: "none" }}>🐝 SerBee</h1>
+              <h1 onTouchStart={function() { clearTimeout(window._gameTimer); window._gameTimer = setTimeout(function() { setShowGame(true); }, 1500); }} onTouchEnd={function() { clearTimeout(window._gameTimer); }} onTouchMove={function() { clearTimeout(window._gameTimer); }} onTouchCancel={function() { clearTimeout(window._gameTimer); }} onMouseDown={function() { clearTimeout(window._gameTimer); window._gameTimer = setTimeout(function() { setShowGame(true); }, 1500); }} onMouseUp={function() { clearTimeout(window._gameTimer); }} onMouseLeave={function() { clearTimeout(window._gameTimer); }} onContextMenu={function(e) { e.preventDefault(); }} style={{ fontSize: 30, fontWeight: 800, margin: 0, color: C.accent, letterSpacing: -1, cursor: "pointer", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none", touchAction: "manipulation" }}>🐝 SerBee</h1>
               <p style={{ fontSize: 13, color: C.textMuted, margin: "3px 0 0" }}>Dein Imkereiplaner</p>
             </div>
             {getNextKontrolle() && (
@@ -587,7 +1208,8 @@ function SchwarmzeitKalender() {
             {voelker.map(v => (
               <div key={v.id} style={pill(`${v.color}15`, C.text, `${v.color}44`)}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: v.color, flexShrink: 0 }} />
-                <span>{v.name}</span>
+                <span onClick={() => renameVolk(v.id)} title="Tippen zum Umbenennen" style={{ cursor: "pointer" }}>{v.name}</span>
+                <button onClick={() => renameVolk(v.id)} title="Umbenennen" style={{ background: "none", border: "none", cursor: "pointer", fontSize: 11, color: C.textDim, padding: "0 2px", lineHeight: 1 }}>✏️</button>
                 {voelker.length > 1 && <button onClick={() => removeVolk(v.id)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: C.textDim, padding: "0 2px", lineHeight: 1 }}>×</button>}
               </div>
             ))}
@@ -623,11 +1245,32 @@ function SchwarmzeitKalender() {
             : stockkarten.sort((a,b) => b.datum.localeCompare(a.datum));
 
           const saveSk = () => {
-            setStockkarten(prev => [...prev, { ...skForm, id: Date.now() }]);
+            if (skEditId) {
+              setStockkarten(prev => prev.map(s => s.id === skEditId ? { ...skForm, id: skEditId } : s));
+            } else {
+              setStockkarten(prev => [...prev, { ...skForm, id: Date.now() }]);
+            }
             setSkForm({...EMPTY_SK, volkId: skForm.volkId });
+            setSkEditId(null);
             setShowSkForm(false);
           };
-          const deleteSk = (id) => setStockkarten(prev => prev.filter(s => s.id !== id));
+          const startEditSk = (s) => {
+            setSkForm({ ...EMPTY_SK, ...s });
+            setSkEditId(s.id);
+            setShowSkForm(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          };
+          const closeSkForm = () => {
+            setShowSkForm(false);
+            if (skEditId) { setSkEditId(null); setSkForm({...EMPTY_SK, volkId: skForm.volkId }); }
+          };
+          const deleteSk = (s) => {
+            const v = voelker.find(vk => vk.id === s.volkId);
+            if (!confirmDelete("Durchsicht vom " + s.datum + (v ? " (" + v.name + ")" : "") + " wirklich löschen?")) return false;
+            setStockkarten(prev => prev.filter(x => x.id !== s.id));
+            if (skEditId === s.id) { setSkEditId(null); setShowSkForm(false); }
+            return true;
+          };
 
           const RatingRow = ({ label, value, onChange, options }) => (
             <div style={{ marginBottom: 10 }}>
@@ -687,10 +1330,10 @@ function SchwarmzeitKalender() {
               {/* Neue Durchsicht */}
               <div style={{ ...card, marginBottom: 14, padding: 16 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: showSkForm ? 14 : 0 }}>
-                  <h3 style={{ ...sectionTitle, margin: 0 }}>📋 Neue Durchsicht</h3>
-                  <button onClick={() => setShowSkForm(!showSkForm)} style={{
+                  <h3 style={{ ...sectionTitle, margin: 0 }}>{skEditId ? "✏️ Durchsicht bearbeiten" : "📋 Neue Durchsicht"}</h3>
+                  <button onClick={() => showSkForm ? closeSkForm() : setShowSkForm(true)} style={{
                     background: C.accent, color: "#000", border: "none", borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontWeight: 700, fontSize: 12,
-                  }}>{showSkForm ? "× Schließen" : "+ Durchsicht eintragen"}</button>
+                  }}>{showSkForm ? (skEditId ? "× Abbrechen" : "× Schließen") : "+ Durchsicht eintragen"}</button>
                 </div>
 
                 {showSkForm && (
@@ -790,7 +1433,7 @@ function SchwarmzeitKalender() {
                     </div>
 
                     <button onClick={saveSk} style={{ width: "100%", background: C.accent, color: "#000", border: "none", borderRadius: 10, padding: "12px", cursor: "pointer", fontWeight: 800, fontSize: 14 }}>
-                      ✓ Durchsicht speichern
+                      {skEditId ? "✓ Änderungen speichern" : "✓ Durchsicht speichern"}
                     </button>
                   </div>
                 )}
@@ -854,7 +1497,10 @@ function SchwarmzeitKalender() {
                             </div>
                           )}
                           {s.notiz && <div style={{ fontSize: 12, color: C.textMuted, fontStyle: "italic", marginBottom: 8 }}>📝 {s.notiz}</div>}
-                          <button onClick={() => { deleteSk(s.id); setSkDetail(null); }} style={{ background: C.dangerDim, color: C.danger, border: "none", borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>Löschen</button>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button onClick={() => startEditSk(s)} style={{ background: C.accentGlow, color: C.accent, border: `1px solid ${C.accent}44`, borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>✏️ Bearbeiten</button>
+                            <button onClick={() => { if (deleteSk(s)) setSkDetail(null); }} style={{ background: C.dangerDim, color: C.danger, border: "none", borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>🗑️ Löschen</button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -975,25 +1621,14 @@ function SchwarmzeitKalender() {
 
         {/* ═══════════ REGION TAB ═══════════ */}
         {activeTab === "region" && (() => {
-          // Dynamische Richtwerte basierend auf aktiven Trachten und Breitengrad
+          // Richtwerte je Tracht. Ertragszahlen (kg/Volk) nur für Mitteleuropa hinterlegt —
+          // für andere Regionen fehlen belastbare Zahlen, daher „k. A.“ statt geschätzter Werte.
           const lat = standort.lat || 48;
-          const refData = {
-            "Löwenzahn":    { kg: "3–10",  hinweis: "Witterungsabhängig, nur bei starken Wiesen-Beständen ergiebig" },
-            "Obstblüte":    { kg: "5–12",  hinweis: lat > 50 ? "Spätfrost-Risiko, stark witterungsabhängig" : lat < 46 ? "Frühe und meist sichere Tracht, oft schon Ende März" : "Stark witterungsabhängig, Spätfrost-Risiko möglich" },
-            "Raps":         { kg: "10–25", hinweis: "Sehr gute Tracht wenn Rapsfelder in Flugreichweite, schnell kristallisierend — rechtzeitig schleudern!" },
-            "Robinie":      { kg: lat < 46 ? "15–30" : "5–15", hinweis: lat < 46 ? "In Südosteuropa Haupttracht! Akazienhonig sehr begehrt" : lat > 52 ? "Nur punktuell in Parks und Alleen, nicht überall verfügbar" : "Punktuell möglich, kurze aber intensive Blüte" },
-            "Linde":        { kg: "8–20",  hinweis: "Sommerlinde ab Mitte Juni, Winterlinde ab Juli. Gute Bestände in Parks und Alleen" },
-            "Wald/Honigtau":{ kg: lat > 46 ? "0–30+" : "0–15", hinweis: lat > 46 ? "Sehr variabel! Hängt von Lachniden-Entwicklung ab. In guten Jahren Spitzenerträge" : "Weniger relevant in Tieflagen Südeuropas, eher in Mittelgebirgs- und Alpenregionen" },
-            "Sonnenblume":  { kg: lat < 46 ? "10–25" : "3–10", hinweis: lat < 46 ? "In Südosteuropa Massentracht! Riesige Anbauflächen, sehr ergiebig" : "Nur bei Anbau in der Nähe relevant" },
-            "Akazie":       { kg: "15–30", hinweis: "Haupttracht in Rumänien, Ungarn, Serbien — einer der wertvollsten Sortenhonige Europas" },
-            "Heide":        { kg: "5–15",  hinweis: "Wichtige Spättracht in Norddeutschland (Lüneburger Heide), spezielle Ernte nötig (pressen)" },
-            "Wiesenblumen": { kg: "5–15",  hinweis: "Klee, Kräuter und Wildblumen — typische Sommertracht in Grünlandgebieten" },
-            "Phacelia":     { kg: "5–15",  hinweis: "Wird als Zwischenfrucht angebaut, schließt das Juniloch zwischen Raps und Linde" },
-          };
+          const KG_MITTELEUROPA = { loewenzahn: "3–10", obst: "5–12", raps: "10–25", robinie: "5–15", linde: "8–20", honigtau: "0–30+", wiese: "5–15", phacelia: "5–15", heide: "5–15", kastanie: "5–15" };
+          const hasKg = trachtInfo.regionKey === "mitteleuropa";
+          const fmtTag = (md) => md[1] + ". " + MONTHS[md[0]];
           const REF = trachten.map(function(t) {
-            var rd = refData[t.name] || { kg: "3–15", hinweis: "Regionale Erfahrungswerte" };
-            var startM = MONTHS[t.start[0]]; var endM = MONTHS[t.end[0]];
-            return { tracht: t.name, emoji: t.emoji, color: t.color, kg: rd.kg, zeit: startM + " – " + endM, hinweis: rd.hinweis };
+            return { tracht: t.name, emoji: t.emoji, color: t.color, kg: hasKg ? (KG_MITTELEUROPA[t.key] || null) : null, zeit: fmtTag(t.start) + " – " + fmtTag(t.end), hinweis: t.hint };
           });
 
           // Dynamische Links basierend auf Region
@@ -1026,13 +1661,32 @@ function SchwarmzeitKalender() {
           const byVolk = {};
           thisYearErnten.forEach(e => { const v = voelker.find(vk => vk.id === e.volkId); const name = v ? v.name : "Unbekannt"; byVolk[name] = (byVolk[name] || 0) + (parseFloat(e.kg) || 0); });
 
+          const EMPTY_ERNTE = { volkId: null, tracht: "", kg: "", datum: fmt(TODAY), notiz: "" };
           const addErnte = () => {
             if (!ernteForm.kg || parseFloat(ernteForm.kg) <= 0) return;
-            setErnten(prev => [...prev, { ...ernteForm, id: Date.now(), kg: parseFloat(ernteForm.kg) }]);
-            setErnteForm({ volkId: null, tracht: "", kg: "", datum: fmt(TODAY), notiz: "" });
+            if (ernteEditId) {
+              setErnten(prev => prev.map(e => e.id === ernteEditId ? { ...ernteForm, id: ernteEditId, kg: parseFloat(ernteForm.kg) } : e));
+            } else {
+              setErnten(prev => [...prev, { ...ernteForm, id: Date.now(), kg: parseFloat(ernteForm.kg) }]);
+            }
+            setErnteForm(EMPTY_ERNTE);
+            setErnteEditId(null);
             setShowAddErnte(false);
           };
-          const deleteErnte = (id) => setErnten(prev => prev.filter(e => e.id !== id));
+          const startEditErnte = (e) => {
+            setErnteForm({ volkId: e.volkId || null, tracht: e.tracht || "", kg: String(e.kg), datum: e.datum, notiz: e.notiz || "" });
+            setErnteEditId(e.id);
+            setShowAddErnte(true);
+          };
+          const toggleErnteForm = () => {
+            if (showAddErnte) { setShowAddErnte(false); setErnteEditId(null); setErnteForm(EMPTY_ERNTE); }
+            else setShowAddErnte(true);
+          };
+          const deleteErnte = (e) => {
+            if (!confirmDelete("Ernte vom " + e.datum + " (" + e.kg + " kg" + (e.tracht ? ", " + e.tracht : "") + ") wirklich löschen?")) return;
+            setErnten(prev => prev.filter(x => x.id !== e.id));
+            if (ernteEditId === e.id) { setErnteEditId(null); setShowAddErnte(false); setErnteForm(EMPTY_ERNTE); }
+          };
 
           return (
             <div>
@@ -1040,7 +1694,7 @@ function SchwarmzeitKalender() {
               <div style={{ ...card, marginBottom: 14, padding: 16 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                   <h3 style={{ ...sectionTitle, margin: 0 }}>🍯 Meine Honigernten {thisYear}</h3>
-                  <button onClick={() => setShowAddErnte(!showAddErnte)} style={{ background: C.accent, color: "#000", border: "none", borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontWeight: 700, fontSize: 12 }}>
+                  <button onClick={toggleErnteForm} style={{ background: C.accent, color: "#000", border: "none", borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontWeight: 700, fontSize: 12 }}>
                     {showAddErnte ? "× Abbrechen" : "+ Ernte eintragen"}
                   </button>
                 </div>
@@ -1070,7 +1724,8 @@ function SchwarmzeitKalender() {
 
                 {/* Ernte-Formular */}
                 {showAddErnte && (
-                  <div style={{ background: C.surfaceLight, borderRadius: 12, padding: 14, marginBottom: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ background: C.surfaceLight, borderRadius: 12, padding: 14, marginBottom: 12, display: "flex", flexDirection: "column", gap: 8, border: ernteEditId ? `1px solid ${C.accent}66` : "none" }}>
+                    {ernteEditId && <div style={{ fontSize: 12, fontWeight: 700, color: C.accent }}>✏️ Ernte bearbeiten</div>}
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <div style={{ flex: 1, minWidth: 100 }}>
                         <div style={{ fontSize: 10, color: C.textDim, marginBottom: 3 }}>Volk</div>
@@ -1086,6 +1741,7 @@ function SchwarmzeitKalender() {
                           {trachten.map(t => <option key={t.name} value={t.name}>{t.emoji} {t.name}</option>)}
                           <option value="Frühtracht">🌷 Frühtracht (Mix)</option>
                           <option value="Sommertracht">☀️ Sommertracht (Mix)</option>
+                          {ernteForm.tracht && ernteForm.tracht !== "Frühtracht" && ernteForm.tracht !== "Sommertracht" && !trachten.some(t => t.name === ernteForm.tracht) && <option value={ernteForm.tracht}>{ernteForm.tracht}</option>}
                         </select>
                       </div>
                       <div style={{ width: 80 }}>
@@ -1099,7 +1755,7 @@ function SchwarmzeitKalender() {
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
                       <input value={ernteForm.notiz} onChange={e => setErnteForm(p => ({...p, notiz: e.target.value }))} placeholder="Notiz (optional)..." style={{ flex: 1, border: `1px solid ${C.border}`, borderRadius: 8, padding: "7px 10px", fontSize: 13, background: C.surface, color: C.text, outline: "none" }} />
-                      <button onClick={addErnte} disabled={!ernteForm.kg || parseFloat(ernteForm.kg) <= 0} style={{ background: C.accent, color: "#000", border: "none", borderRadius: 8, padding: "7px 18px", cursor: "pointer", fontWeight: 700, fontSize: 13, opacity: ernteForm.kg && parseFloat(ernteForm.kg) > 0 ? 1 : 0.4 }}>Speichern</button>
+                      <button onClick={addErnte} disabled={!ernteForm.kg || parseFloat(ernteForm.kg) <= 0} style={{ background: C.accent, color: "#000", border: "none", borderRadius: 8, padding: "7px 18px", cursor: "pointer", fontWeight: 700, fontSize: 13, opacity: ernteForm.kg && parseFloat(ernteForm.kg) > 0 ? 1 : 0.4 }}>{ernteEditId ? "Änderungen speichern" : "Speichern"}</button>
                     </div>
                   </div>
                 )}
@@ -1121,7 +1777,8 @@ function SchwarmzeitKalender() {
                       {v && <span style={{ fontSize: 11, color: v.color, fontWeight: 600 }}>({v.name})</span>}
                       <span style={{ fontSize: 11, color: C.textDim, marginLeft: "auto" }}>{e.datum}</span>
                       {e.notiz && <span style={{ fontSize: 11, color: C.textDim }} title={e.notiz}>📝</span>}
-                      <button onClick={() => deleteErnte(e.id)} style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 16, padding: "0 4px" }}>×</button>
+                      <button onClick={() => startEditErnte(e)} title="Bearbeiten" style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 13, padding: "0 2px" }}>✏️</button>
+                      <button onClick={() => deleteErnte(e)} title="Löschen" style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 16, padding: "0 4px" }}>×</button>
                     </div>
                   );
                 })}
@@ -1151,16 +1808,49 @@ function SchwarmzeitKalender() {
                 })()}
               </div>
 
+              {/* Trachtregion & Datenlage */}
+              {(() => { const DL = DATENLAGE[trachtInfo.quality] || DATENLAGE.keine; const qs = (TRACHT_QUELLEN[trachtInfo.regionKey] || []).concat(TRACHT_QUELLEN._alle); return (
+                <div style={{ ...card, marginBottom: 14, padding: 16 }}>
+                  <h3 style={{ ...sectionTitle, margin: "0 0 8px" }}>🗺️ Trachtregion</h3>
+                  <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 2 }}>{trachtInfo.region ? trachtInfo.region.name : "Keine Trachtregion"}</div>
+                  <div style={{ fontSize: 12, color: C.textDim, marginBottom: 10 }}>
+                    📍 {standort.name}{trachtInfo.landName && String(standort.name).indexOf(trachtInfo.landName) < 0 ? " · " + trachtInfo.landName + (trachtInfo.ccGuessed ? " (geschätzt)" : "") : ""}{typeof trachtInfo.elevation === "number" ? " · " + trachtInfo.elevation + " m" : ""}
+                    {trachtInfo.region && trachtInfo.shiftDays !== 0 ? " · Frühjahr ca. " + Math.abs(trachtInfo.shiftDays) + " Tage " + (trachtInfo.shiftDays > 0 ? "später" : "früher") + " als am Referenzort der Region" : ""}
+                  </div>
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start", background: `${DL.color}14`, border: `1px solid ${DL.color}44`, borderRadius: 10, padding: "9px 11px", fontSize: 12, lineHeight: 1.5, color: C.textMuted }}>
+                    <span style={{ fontSize: 15 }}>{DL.icon}</span>
+                    <div><b style={{ color: DL.color }}>{DL.label}</b><br />{DL.text}{trachtInfo.ccGuessed ? " Das Land wurde aus den Koordinaten geschätzt — für eine genaue Zuordnung den Ort über die Suche wählen." : ""}</div>
+                  </div>
+                  {trachtInfo.notes && trachtInfo.notes.map((n, i) => <div key={i} style={{ fontSize: 12, lineHeight: 1.5, color: C.textMuted, background: C.surfaceLight, border: `1px solid ${C.border}`, borderRadius: 8, padding: "7px 10px", marginTop: 8 }}>🌊 {n}</div>)}
+                  <p style={{ fontSize: 11, color: C.textDim, lineHeight: 1.5, margin: "10px 0 0" }}>Alle Blühzeiten sind langjährige Mittelwerte (Mitteleuropa: DWD 1991–2020; in den letzten Jahren oft einige Tage früher). Die Witterung verschiebt sie von Jahr zu Jahr um bis zu 2–3 Wochen — die eigene Beobachtung vor Ort geht immer vor.</p>
+                  {trachtInfo.region && (
+                    <div style={{ marginTop: 10 }}>
+                      <button onClick={() => setShowQuellen(!showQuellen)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: C.accent, fontSize: 12, fontWeight: 700 }}>{showQuellen ? "▲ Quellen ausblenden" : "▼ Quellen anzeigen (" + qs.length + ")"}</button>
+                      {showQuellen && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+                          {qs.map((q, i) => { const T = QUELLEN_TYP[q.k] || QUELLEN_TYP.praxis; return (
+                            <a key={i} href={q.u} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, color: C.textMuted, lineHeight: 1.45, textDecoration: "none", background: C.surfaceLight, borderRadius: 8, padding: "7px 10px", border: `1px solid ${C.border}` }}>
+                              <span style={{ display: "inline-block", fontSize: 10, fontWeight: 700, color: T.color, background: `${T.color}1a`, border: `1px solid ${T.color}44`, borderRadius: 5, padding: "0 5px", marginRight: 6 }}>{T.icon} {T.label}</span>
+                              {q.t} <span style={{ color: C.accent }}>↗</span>
+                            </a>); })}
+                          <div style={{ fontSize: 10, color: C.textDim, lineHeight: 1.5, marginTop: 2 }}>🔬 Studie und 🏛️ Behörde = belastbar · 🐝 Fachverband = fachlich geprüft · 📰 Presse und 💬 Praxisportal = Erfahrungswissen · 🛒 Händler = nur ergänzend</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ); })()}
+
               {/* Regionale Referenzwerte */}
               <div style={{ ...card, marginBottom: 14, padding: 16 }}>
-                <h3 style={{ ...sectionTitle, margin: "0 0 4px" }}>📊 Richtwerte Raum {standort.name}</h3>
-                <p style={{ fontSize: 11, color: C.textDim, marginBottom: 12, lineHeight: 1.5 }}>Erfahrungswerte für Honigertrag pro Volk, angepasst an den Standort ({standort.lat.toFixed(1)}°N). Stark abhängig von Witterung und Volksstärke.</p>
+                <h3 style={{ ...sectionTitle, margin: "0 0 4px" }}>📊 Trachten & Richtwerte</h3>
+                <p style={{ fontSize: 11, color: C.textDim, marginBottom: 12, lineHeight: 1.5 }}>{trachten.length === 0 ? "Für diesen Standort liegen keine verlässlichen Trachtdaten vor." : hasKg ? "Blühzeiten für deinen Standort berechnet. Ertrag pro Volk = Erfahrungswerte für Mitteleuropa, stark abhängig von Witterung und Volksstärke." : "Blühzeiten für deinen Standort berechnet. Für diese Region liegen keine belastbaren Ertragszahlen pro Volk vor — deshalb „k. A.“ statt Schätzwerten."}</p>
                 <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                   {REF.map((r, i) => (
                     <div key={i} style={{ background: C.surfaceLight, borderRadius: 10, padding: "10px 14px" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                         <span style={{ fontSize: 14, fontWeight: 700 }}>{r.emoji} {r.tracht}</span>
-                        <span style={{ fontSize: 15, fontWeight: 800, color: C.accent }}>{r.kg} kg</span>
+                        <span style={{ fontSize: r.kg ? 15 : 12, fontWeight: r.kg ? 800 : 600, color: r.kg ? C.accent : C.textDim, whiteSpace: "nowrap" }}>{r.kg ? r.kg + " kg" : "k. A."}</span>
                       </div>
                       <div style={{ fontSize: 11, color: C.textDim, marginBottom: 2 }}>📅 {r.zeit}</div>
                       <div style={{ fontSize: 12, color: C.textMuted, lineHeight: 1.4 }}>{r.hinweis}</div>
@@ -1266,6 +1956,7 @@ function SchwarmzeitKalender() {
                     reader.onload = (ev) => {
                       try {
                         const data = JSON.parse(ev.target.result);
+                        if (!window.confirm("⚠️ Backup importieren?\n\nAlle aktuellen Völker, Durchsichten, Ernten und Notizen werden durch die Daten aus der Datei ersetzt. Das kann nicht rückgängig gemacht werden.\n\nTipp: Vorher ein eigenes Backup exportieren.")) return;
                         if (data.voelker) setVoelker(data.voelker);
                         if (data.kontrollen) setKontrollen(data.kontrollen);
                         if (data.notizen) setNotizen(data.notizen);
@@ -1357,6 +2048,19 @@ function SchwarmzeitKalender() {
                   <button key={k} onClick={function() { setWissenView(k); }} style={{ flex: 1, padding: "7px 6px", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 700, background: wissenView===k ? C.accentGlow : "transparent", color: wissenView===k ? C.accent : C.textMuted, whiteSpace: "nowrap", minWidth: 0 }}>{l}</button>
                 ); })}
               </div>
+
+              {/* Hinweis: Tipps gelten für Mitteleuropa */}
+              {(wissenView === "saison" || wissenView === "varroa") && (() => {
+                const mild = ["medwest", "medost", "adria", "itsued", "atliber"].indexOf(trachtInfo.regionKey) >= 0;
+                const diff = trachtInfo.schwarm ? mdToDoyArr(trachtInfo.schwarm.start) - mdToDoy("04-15") : 0;
+                const wochen = Math.round(Math.abs(diff) / 7);
+                let txt = null;
+                if (!trachtInfo.region) txt = "Monatstipps und Varroa-Kalender sind für Mitteleuropa geschrieben. Für deinen Standort liegen keine Trachtdaten vor — bitte mit Imkern vor Ort abgleichen.";
+                else if (trachtInfo.regionKey !== "mitteleuropa") txt = "Monatstipps und Varroa-Kalender sind für Mitteleuropa geschrieben. In der Region „" + trachtInfo.region.name + "“ beginnt die Saison " + (wochen >= 1 ? "etwa " + wochen + " Woche" + (wochen === 1 ? "" : "n") + " " + (diff < 0 ? "früher" : "später") : "ungefähr zur gleichen Zeit") + "." + (mild ? " Wegen milder Winter sind Völker dort oft nicht sicher brutfrei — vor einer Oxalsäure-Behandlung die Brutfreiheit prüfen." : "");
+                else if (wochen >= 2) txt = "An deinem Standort beginnt die Saison etwa " + wochen + " Wochen " + (diff < 0 ? "früher" : "später") + " als im Alpenvorland — Monatstipps entsprechend verschieben.";
+                if (!txt) return null;
+                return <div style={{ display: "flex", gap: 6, fontSize: 11, lineHeight: 1.5, color: C.textMuted, background: `${C.accent}12`, border: `1px solid ${C.accent}44`, borderRadius: 8, padding: "7px 10px", marginBottom: 12 }}><span>📍</span><span>{txt}</span></div>;
+              })()}
 
               {/* AKTUELL */}
               {wissenView === "aktuell" && (<div>
@@ -1471,45 +2175,50 @@ function SchwarmzeitKalender() {
         {activeTab === "kalender" && (
           <div>
             {/* Trachtband */}
-            <div style={{ ...card, padding: "16px 16px 20px", marginBottom: 12 }}>
-              <div style={{ ...sectionTitle, marginBottom: 12 }}>Trachtkalender {year}</div>
-              {/* Timeline bar with months */}
-              <div style={{ position: "relative", marginBottom: 20 }}>
-                {/* Month axis */}
-                <div style={{ display: "flex", marginBottom: 6 }}>
-                  {MONTHS.map((m, i) => <div key={i} style={{ flex: 1, fontSize: 10, color: C.textDim, textAlign: "center", fontWeight: 600 }}>{m}</div>)}
+            <div style={{ ...card, padding: "16px 16px 18px", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ ...sectionTitle, margin: 0 }}>Trachtkalender {year}</div>
+                {trachtInfo.region && <div style={{ fontSize: 11, color: C.textDim }}>{trachtInfo.region.name}{trachtInfo.landName ? " · " + trachtInfo.landName : ""}</div>}
+              </div>
+              {(() => { const DL = DATENLAGE[trachtInfo.quality] || DATENLAGE.keine; return (
+                <div onClick={() => { setShowQuellen(true); setActiveTab("region"); }} style={{ display: "flex", gap: 6, alignItems: "flex-start", fontSize: 11, lineHeight: 1.45, color: C.textMuted, background: `${DL.color}14`, border: `1px solid ${DL.color}44`, borderRadius: 8, padding: "6px 9px", margin: "8px 0 12px", cursor: "pointer" }}>
+                  <span>{DL.icon}</span>
+                  <span><b style={{ color: DL.color }}>{DL.label}</b>{trachtInfo.quality === "gut" ? " · Langjährige Mittelwerte — die Witterung verschiebt die Blüte um bis zu 2–3 Wochen." : " — " + DL.text}{trachtInfo.ccGuessed ? " (Land aus Koordinaten geschätzt.)" : ""}{trachtInfo.region ? <span style={{ color: C.accent, whiteSpace: "nowrap" }}> Quellen ›</span> : null}</span>
                 </div>
-                {/* Tracht bars — each on its own row */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                  {trachten.map((t, i) => (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div style={{ width: 95, fontSize: 12, fontWeight: 600, color: t.color, whiteSpace: "nowrap", flexShrink: 0, textAlign: "right" }}>
-                        {t.emoji} {t.name}
-                      </div>
-                      <div style={{ flex: 1, position: "relative", height: 14, background: C.surfaceLight, borderRadius: 7 }}>
-                        {(() => {
-                          const sp = ((t.start[0]*30+t.start[1])/365)*100;
-                          const ep = ((t.end[0]*30+t.end[1])/365)*100;
-                          return <div style={{ position: "absolute", left: `${sp}%`, width: `${ep-sp}%`, height: "100%", borderRadius: 7, background: t.color, opacity: 0.7 }} />;
-                        })()}
+              ); })()}
+              {trachten.length === 0 ? (
+                <div style={{ fontSize: 12, color: C.textDim, textAlign: "center", padding: "8px 0" }}>Keine Trachtdaten für diesen Standort.</div>
+              ) : (() => {
+                const LABEL_W = 104;
+                const todayDoy = mdToDoyArr([TODAY.getMonth(), TODAY.getDate()]);
+                const rows = trachten.concat(trachtInfo.schwarm ? [{ name: "Schwarmzeit", emoji: "⚠️", schwarm: true, start: trachtInfo.schwarm.start, end: trachtInfo.schwarm.end, color: C.danger }] : []);
+                return (
+                  <div>
+                    {/* Monatsachse — exakt über den Balken ausgerichtet */}
+                    <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+                      <div style={{ width: LABEL_W, flexShrink: 0 }} />
+                      <div style={{ flex: 1, display: "flex", minWidth: 0 }}>
+                        {MONTHS.map((m, i) => <div key={i} style={{ flex: 1, minWidth: 0, fontSize: "clamp(8px, 2.2vw, 10px)", color: (i === TODAY.getMonth() && year === TODAY.getFullYear()) ? C.accent : C.textDim, textAlign: "center", fontWeight: 700, overflow: "hidden", whiteSpace: "nowrap" }}>{m}</div>)}
                       </div>
                     </div>
-                  ))}
-                  {/* Schwarmzeit row */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                    <div style={{ width: 95, fontSize: 12, fontWeight: 700, color: C.danger, whiteSpace: "nowrap", flexShrink: 0, textAlign: "right" }}>
-                      ⚠️ Schwarmzeit
-                    </div>
-                    <div style={{ flex: 1, position: "relative", height: 14, background: C.surfaceLight, borderRadius: 7 }}>
-                      {(() => {
-                        const sp = ((SCHWARMZEIT.start[0]*30+SCHWARMZEIT.start[1])/365)*100;
-                        const ep = ((SCHWARMZEIT.end[0]*30+SCHWARMZEIT.end[1])/365)*100;
-                        return <div style={{ position: "absolute", left: `${sp}%`, width: `${ep-sp}%`, height: "100%", borderRadius: 7, background: "linear-gradient(90deg,#f97316,#ef4444)", opacity: 0.7 }} />;
-                      })()}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      {rows.map((t, i) => {
+                        const sd = mdToDoyArr(t.start), ed = mdToDoyArr(t.end);
+                        const segs = sd <= ed ? [[sd, ed]] : [[sd, 364], [0, ed]];
+                        return (
+                          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: t.schwarm ? 4 : 0 }}>
+                            <div title={t.name + ": " + t.start[1] + ". " + MONTHS[t.start[0]] + " – " + t.end[1] + ". " + MONTHS[t.end[0]]} style={{ width: LABEL_W, fontSize: 11, fontWeight: t.schwarm ? 700 : 600, color: t.color, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flexShrink: 0, textAlign: "right" }}>{t.emoji} {t.name}</div>
+                            <div style={{ flex: 1, position: "relative", height: 14, background: C.surfaceLight, borderRadius: 7 }}>
+                              {segs.map((g, j) => <div key={j} style={{ position: "absolute", left: (g[0] / 365 * 100) + "%", width: Math.max(1, (g[1] - g[0] + 1) / 365 * 100) + "%", height: "100%", borderRadius: 7, background: t.schwarm ? "linear-gradient(90deg,#f97316,#ef4444)" : t.color, opacity: 0.75 }} />)}
+                              {year === TODAY.getFullYear() && <div style={{ position: "absolute", left: (todayDoy / 365 * 100) + "%", top: -2, bottom: -2, width: 2, background: C.text, opacity: 0.45, borderRadius: 1 }} />}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Navigation */}
@@ -1611,12 +2320,25 @@ function SchwarmzeitKalender() {
                   <div style={sectionTitle}>Durchsicht-Notizen</div>
                   {selectedNotizen.map((n, i) => {
                     const v = voelker.find(vk => vk.id === n.volkId);
+                    const editing = noteEdit && noteEdit.dateKey === selectedDateKey && noteEdit.idx === i;
+                    if (editing) return (
+                      <div key={i} style={{ display: "flex", gap: 4, alignItems: "center", padding: "6px", background: C.surfaceLight, borderRadius: 8, marginBottom: 4, border: `1px solid ${C.accent}66` }}>
+                        <select value={noteEdit.volkId || ""} onChange={e => setNoteEdit(p => ({ ...p, volkId: e.target.value ? Number(e.target.value) : null }))} style={{ border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 6px", fontSize: 12, background: C.surface, color: C.textMuted, outline: "none" }}>
+                          <option value="">Alle</option>
+                          {voelker.map(vk => <option key={vk.id} value={vk.id}>{vk.name}</option>)}
+                        </select>
+                        <input value={noteEdit.text} onChange={e => setNoteEdit(p => ({ ...p, text: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') updateNote(); if (e.key === 'Escape') setNoteEdit(null); }} autoFocus style={{ flex: 1, minWidth: 0, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 8px", fontSize: 13, background: C.surface, color: C.text, outline: "none" }} />
+                        <button onClick={updateNote} disabled={!noteEdit.text.trim()} style={{ background: C.accent, color: "#000", border: "none", borderRadius: 6, padding: "5px 10px", cursor: "pointer", fontWeight: 700, fontSize: 13, opacity: noteEdit.text.trim() ? 1 : 0.4 }}>✓</button>
+                        <button onClick={() => setNoteEdit(null)} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 8px", cursor: "pointer", color: C.textMuted, fontSize: 13 }}>×</button>
+                      </div>
+                    );
                     return (
                       <div key={i} style={{ display: "flex", alignItems: "center", padding: "6px 10px", background: C.surfaceLight, borderRadius: 8, marginBottom: 4, fontSize: 13 }}>
                         {v && <span style={{ width: 8, height: 8, borderRadius: "50%", background: v.color, marginRight: 6, flexShrink: 0 }} />}
                         {v && <span style={{ fontSize: 12, color: v.color, marginRight: 6, fontWeight: 600 }}>{v.name}</span>}
-                        <span style={{ flex: 1 }}>{n.text}</span>
-                        <button onClick={() => deleteNote(selectedDateKey, i)} style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 16, padding: "0 4px" }}>×</button>
+                        <span onClick={() => setNoteEdit({ dateKey: selectedDateKey, idx: i, text: n.text, volkId: n.volkId || null })} style={{ flex: 1, cursor: "pointer" }}>{n.text}</span>
+                        <button onClick={() => setNoteEdit({ dateKey: selectedDateKey, idx: i, text: n.text, volkId: n.volkId || null })} title="Bearbeiten" style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 13, padding: "0 2px" }}>✏️</button>
+                        <button onClick={() => deleteNote(selectedDateKey, i)} title="Löschen" style={{ background: "none", border: "none", cursor: "pointer", color: C.textDim, fontSize: 16, padding: "0 4px" }}>×</button>
                       </div>
                     );
                   })}
